@@ -1,5 +1,4 @@
 import { getDb } from './db.js';
-import { miitBulletinUrl } from './services/miitBulletin.js';
 
 const defaultSources = [
   ['人民日报-时政', 'http://www.people.com.cn/rss/politics.xml', 'politics'],
@@ -38,14 +37,6 @@ const topicalRssSources = [
   ['NASA 喷气推进实验室（英文）', 'https://www.jpl.nasa.gov/feeds/news/', 'science']
 ];
 
-const investmentSources = [
-  ['国家统计局-最新发布', 'https://www.stats.gov.cn/sj/zxfb/rss.xml', 'business'],
-  ['工信部-政策与行业数据', miitBulletinUrl, 'business'],
-  ['美联储-货币政策', 'https://www.federalreserve.gov/feeds/press_monetary.xml', 'business'],
-  ['欧洲央行-新闻发布', 'https://www.ecb.europa.eu/rss/press.html', 'business'],
-  ['美国SEC-新闻发布', 'https://www.sec.gov/news/pressreleases.rss', 'business']
-];
-
 function seedSourceBatch(key, sources) {
   const db = getDb();
   db.exec('BEGIN IMMEDIATE');
@@ -78,5 +69,4 @@ export function seedSources() {
   seedSourceBatch('seed.additionalRssSources.v1', additionalRssSources);
   seedSourceBatch('seed.additionalRssSources.v2', popularRssSources);
   seedSourceBatch('seed.additionalRssSources.v3', topicalRssSources);
-  seedSourceBatch('seed.additionalRssSources.v4', investmentSources);
 }

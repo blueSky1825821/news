@@ -18,7 +18,6 @@ const dialogs = '.weui-desktop-dialog:visible, [role="dialog"]:visible';
 const qrImage = 'img[src*="qrcode"], img[src*="scanlogin"], canvas';
 let activeJob;
 let lastLogin;
-let lastAnalysisDraft;
 
 function httpError(message, statusCode) {
   return Object.assign(new Error(message), { statusCode });
@@ -41,7 +40,7 @@ function loginToken(page) {
 function operationLog(job, event, fields = {}, level = 'info') {
   logger[level](event, {
     jobId: job.logId, pushId: job.id, userId: job.userId,
-    operation: job.operation || (job.id == null ? 'login' : 'publication'), ...fields
+    operation: job.id == null ? 'login' : 'publication', ...fields
   });
 }
 
@@ -111,7 +110,7 @@ async function login(page, context, job, sessionPath, beginStep) {
   return null;
 }
 
-async function prepareArticle(page, push, token, body, beginStep, { includeNewsLink = true } = {}) {
+async function prepareArticle(page, push, token, broadcast, beginStep) {
   beginStep('editor_navigation', '未能打开微信图文编辑器，请在微信公众平台检查是否可以新建图文。');
   const query = new URLSearchParams({ t: 'media/appmsg_edit_v2', action: 'edit', isNew: '1', type: '10', lang: 'zh_CN', token });
   const title = Array.from(push.title.trim()).slice(0, 64).join('').trimEnd();
@@ -185,7 +184,7 @@ async function prepareArticle(page, push, token, body, beginStep, { includeNewsL
   const filledTitle = await titleField.evaluate(node => node.value ?? node.textContent);
   if (filledTitle.trim() !== title) throw new Error('微信图文标题校验失败。');
   beginStep('editor_body_locate', '未找到可编辑的微信图文正文输入区。');
-  const summary = (typeof body === 'string' ? body : body?.summary)?.trim();
+  const summary = broadcast?.summary?.trim();
   const lines = summary
     ? summary.replace(/([：:；;。])\s*(?=\d{1,2}[.．、](?!\d))/g, '$1\n')
       .split(/\r?\n/).map(line => line.trim()).filter(Boolean)
@@ -209,15 +208,14 @@ async function prepareArticle(page, push, token, body, beginStep, { includeNewsL
   await field.waitFor();
   beginStep('editor_body_write', '已找到正文输入区，但未能写入微信图文正文。');
   await field.click();
-  const isBroadcast = typeof body === 'object' && body != null;
-  await field.evaluate((element, { lines, isBroadcast, text, url }) => {
+  await field.evaluate((element, { lines, broadcast, text, url }) => {
     const doc = element.ownerDocument;
     const content = doc.createElement('div');
     for (const line of lines) {
       const paragraph = doc.createElement('p');
       paragraph.style.cssText = 'margin:0 0 14px;line-height:1.8;font-size:16px;color:#263244';
-      const numbered = isBroadcast && /^(\d{1,2}[.．、])\s*(.*)$/.exec(line);
-      if (isBroadcast && (numbered || /主要内容[：:]$/.test(line))) {
+      const numbered = broadcast && /^(\d{1,2}[.．、])\s*(.*)$/.exec(line);
+      if (broadcast && (numbered || /主要内容[：:]$/.test(line))) {
         const heading = doc.createElement('strong');
         heading.style.color = '#164b82';
         heading.textContent = numbered ? numbered[1] : line;
@@ -228,34 +226,30 @@ async function prepareArticle(page, push, token, body, beginStep, { includeNewsL
       }
       content.append(paragraph);
     }
-    if (url) {
-      const footer = doc.createElement('p');
-      footer.style.cssText = 'margin:20px 0 0;line-height:1.7;font-size:14px';
-      const link = doc.createElement('a');
-      link.href = url;
-      link.textContent = text;
-      footer.append(link);
-      content.append(footer);
-    }
+    const footer = doc.createElement('p');
+    footer.style.cssText = 'margin:20px 0 0;line-height:1.7;font-size:14px';
+    const link = doc.createElement('a');
+    link.href = url;
+    link.textContent = text;
+    footer.append(link);
+    content.append(footer);
     const selection = doc.getSelection();
     if (!selection || !element.contains(selection.anchorNode)) throw new Error('微信正文编辑区未获得焦点。');
     // Let ProseMirror parse the rich text into its document model through its paste handler.
     const clipboard = new DataTransfer();
     clipboard.setData('text/html', content.innerHTML);
-    clipboard.setData('text/plain', url ? [...lines, text].join('\n') : lines.join('\n'));
+    clipboard.setData('text/plain', [...lines, text].join('\n'));
     const handled = !element.dispatchEvent(new ClipboardEvent('paste', {
       bubbles: true, cancelable: true, clipboardData: clipboard
     }));
     if (!handled && !doc.execCommand('insertHTML', false, content.innerHTML)) {
       throw new Error('微信图文正文排版写入失败。');
     }
-  }, { lines, isBroadcast, text: moreNewsText, url: includeNewsLink ? moreNewsUrl : null });
+  }, { lines, broadcast: Boolean(summary), text: moreNewsText, url: moreNewsUrl });
 
-  if (includeNewsLink) {
-    beginStep('editor_body_settle', '微信编辑器未完成富文本粘贴，请检查是否显示格式校验提示。');
-    // WeChat may asynchronously check the pasted HTML before committing it to ProseMirror.
-    await field.getByText(moreNewsText, { exact: true }).first().waitFor({ timeout: editorReadyTimeout });
-  }
+  beginStep('editor_body_settle', '微信编辑器未完成富文本粘贴，请检查是否显示格式校验提示。');
+  // WeChat may asynchronously check the pasted HTML before committing it to ProseMirror.
+  await field.getByText(moreNewsText, { exact: true }).first().waitFor({ timeout: editorReadyTimeout });
 
   const readTitle = () => titleField.evaluate(node => (node.value ?? node.textContent).trim());
   if (await readTitle() !== title) {
@@ -270,44 +264,21 @@ async function prepareArticle(page, push, token, body, beginStep, { includeNewsL
   const compact = text => text.normalize('NFC').replace(/[\s\u200B-\u200D\uFEFF]+/g, '');
   const bodyText = compact(await field.textContent());
   let offset = 0;
-  const verifyLines = includeNewsLink ? [...lines, moreNewsText] : lines;
-  for (const [lineIndex, line] of verifyLines.entries()) {
+  for (const [lineIndex, line] of [...lines, moreNewsText].entries()) {
     const expected = compact(line);
     const index = bodyText.indexOf(expected, offset);
     if (index < 0) {
       throw Object.assign(new Error('微信图文正文校验失败。'), {
-        editorBody: { lineIndex: lineIndex + 1, expectedLines: verifyLines.length, actualLength: bodyText.length }
+        editorBody: { lineIndex: lineIndex + 1, expectedLines: lines.length + 1, actualLength: bodyText.length }
       });
     }
     offset = index + expected.length;
   }
 }
 
-async function saveAnalysisDraft(page, job, beginStep) {
-  beginStep('draft_ready', '未找到微信图文编辑器的保存按钮。');
-  if (new URL(page.url()).origin !== origin) throw new Error('微信编辑器地址已变化。');
-  const save = button(page, /^\s*(保存|保存草稿|保存为草稿)\s*$/);
-  await save.click({ trial: true });
-  const successMessage = /^(草稿保存成功|保存草稿成功|保存成功|已保存至草稿箱)[！!。]?$/;
-  const rejectedMessage = /^(草稿保存失败|保存草稿失败|保存失败)(?:[！!。，：:].*)?$/;
-  const success = page.getByText(successMessage).filter({ visible: true });
-  const rejected = page.getByText(rejectedMessage).filter({ visible: true });
-  await success.first().waitFor({ state: 'hidden' });
-  beginStep('draft_save', '请到微信公众平台草稿箱核对保存结果。');
-  job.status = 'saving';
-  job.saveAttempted = true;
-  await save.click();
-  const result = (await success.or(rejected).first().innerText()).trim();
-  if (rejectedMessage.test(result)) {
-    job.saveAttempted = false;
-    throw Object.assign(new Error('微信提示草稿保存失败。'), { code: 'WECHAT_DRAFT_REJECTED' });
-  }
-  if (!successMessage.test(result)) throw new Error('微信未确认草稿保存结果。');
-  job.status = 'saved';
-}
-
-async function generateCover(page, beginStep) {
-  beginStep('cover_selection', '未能打开微信图文的封面选择菜单。');
+async function selectCover(page, beginStep) {
+  const filename = 'wenxu.png';
+  beginStep('cover_selection', `未能从微信图片库选择 loog/${filename} 作为封面。`);
   const coverArea = page.getByText('拖拽或选择封面', { exact: true }).filter({ visible: true }).first();
   await coverArea.or(visible(page, '.js_cover_btn_area')).first().click();
   await page.getByText(/^(从图片库选择|从图片库选取)$/).filter({ visible: true }).first().click();
@@ -446,17 +417,11 @@ async function runBrowserJob(job, push) {
       return;
     }
     job.status = 'preparing';
-    if (job.operation === 'analysis_draft') {
-      await prepareArticle(page, push, token, push.body, beginStep, { includeNewsLink: false });
-      await saveAnalysisDraft(page, job, beginStep);
-      finishStep();
-      return;
-    }
     const broadcast = push.articles.length === 1 && push.articles[0].sourceType === 'xinwenlianbo'
       ? push.articles[0]
       : null;
     await prepareArticle(page, push, token, broadcast, beginStep);
-    await generateCover(page, beginStep);
+    await selectCover(page, beginStep);
     await saveDraft(page, job, push.id, beginStep);
     finishStep();
     job.qr = null;
@@ -478,10 +443,8 @@ async function runBrowserJob(job, push) {
         ? '网络变化中断了微信编辑器脚本加载，重试后仍未恢复。'
         : '微信编辑器主体未加载，已尝试重新打开。';
     }
-    const analysisDraft = job.operation === 'analysis_draft';
-    if (error.code === 'WECHAT_DRAFT_REJECTED') failure = '微信提示草稿保存失败。';
-    const stored = push && !analysisDraft && getDb().prepare('SELECT status FROM wechat_publications WHERE pushId = ?').get(push.id);
-    job.status = job.saveAttempted ? 'draft_unknown' : stored?.status || 'failed';
+    const stored = push && getDb().prepare('SELECT status FROM wechat_publications WHERE pushId = ?').get(push.id);
+    job.status = stored?.status || 'failed';
     const reason = error.draftValidation ? `${error.draftValidation}。`
       : error.name === 'TimeoutError' ? '等待微信页面响应超时。' : '';
     job.message = job.status === 'unknown'
@@ -520,7 +483,7 @@ export function startBrowserLogin(userId) {
 }
 
 export function getPublicationStatus(id, userId) {
-  if (activeJob?.operation !== 'analysis_draft' && activeJob?.id === id && activeJob.userId === userId) {
+  if (activeJob?.id === id && activeJob.userId === userId) {
     const { status, qr, message } = activeJob;
     return { status, qr, message };
   }
@@ -528,29 +491,11 @@ export function getPublicationStatus(id, userId) {
   return { status: stored?.status || 'idle' };
 }
 
-export function getAnalysisDraftStatus(id, userId) {
-  if (lastAnalysisDraft?.id !== id || lastAnalysisDraft.userId !== userId) return { status: 'idle' };
-  const { status, qr, message } = lastAnalysisDraft;
-  return { status, qr, message };
-}
-
-export function startAnalysisDraft(id, userId, article) {
-  const current = getAnalysisDraftStatus(id, userId);
-  if (activeJob && !activeJob.finished) {
-    if (activeJob === lastAnalysisDraft && current.status !== 'idle') return current;
-    throw httpError('已有公众号任务正在进行，请稍候。', 409);
-  }
-  if (['saved', 'draft_unknown'].includes(current.status)) return current;
-  activeJob = lastAnalysisDraft = { id, userId, operation: 'analysis_draft', status: 'starting', qr: null, finished: false };
-  void runBrowserJob(activeJob, article);
-  return getAnalysisDraftStatus(id, userId);
-}
-
 export function startPublication(id, userId) {
   const push = getPush(id);
   if (!push) throw httpError('新闻列表不存在', 404);
   if (activeJob && !activeJob.finished) {
-    if (activeJob.operation !== 'analysis_draft' && activeJob.id === id && activeJob.userId === userId) return getPublicationStatus(id, userId);
+    if (activeJob.id === id && activeJob.userId === userId) return getPublicationStatus(id, userId);
     throw httpError('已有公众号任务正在进行，请稍候。', 409);
   }
   const current = getPublicationStatus(id, userId);

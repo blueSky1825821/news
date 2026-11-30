@@ -2,7 +2,6 @@ import Parser from 'rss-parser';
 import { setTimeout as delay } from 'node:timers/promises';
 import { insertArticles } from '../models/article.js';
 import { articleUrl, itemText, normalizeArticle } from './feedArticle.js';
-import { miitBulletinUrl, parseMiitBulletin } from './miitBulletin.js';
 import { createLogger, elapsedMs, errorDetails } from '../utils/logger.js';
 
 export { normalizeArticle } from './feedArticle.js';
@@ -123,16 +122,11 @@ async function fetchFeed(url) {
   }
 
   try {
-    if (url === miitBulletinUrl) {
-      const items = parseMiitBulletin(document);
-      if (!items.length) throw new Error('Missing MIIT bulletin items');
-      return { items, baseUrl: url };
-    }
     const feed = await parser.parseString(document);
     if (!Array.isArray(feed.items)) throw new Error('Missing feed items');
     return { items: feed.items, baseUrl: response.url || url };
   } catch (cause) {
-    throw new FeedError('parse', url === miitBulletinUrl ? '无法解析工信部发布列表' : '无法解析 RSS 或 Atom 内容', { cause });
+    throw new FeedError('parse', '无法解析 RSS 或 Atom 内容', { cause });
   }
 }
 

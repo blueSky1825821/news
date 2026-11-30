@@ -10,8 +10,7 @@ import { flagArticle, unflagArticle, isFlagged, listFlaggedArticleIds } from '..
 import { getSourceById } from '../models/source.js';
 import { getRecentArticles, getArticleById } from '../models/article.js';
 import { pushPreview, generatePreviewContent, createPush, getPush, sendPush } from '../services/wechat.js';
-import { getBrowserLoginStatus, startBrowserLogin, getPublicationStatus, startPublication, getAnalysisDraftStatus, startAnalysisDraft } from '../services/wechatPublisher.js';
-import { listAnalyses } from '../services/xinwenlianbo/analysis.js';
+import { getBrowserLoginStatus, startBrowserLogin, getPublicationStatus, startPublication } from '../services/wechatPublisher.js';
 import wechatAuth from './wechatAuth.js';
 
 const router = Router();
@@ -63,31 +62,6 @@ router.route('/browser-login')
     try {
       res.set('Cache-Control', 'no-store');
       res.sendJson(0, 'success', startBrowserLogin(req.userId));
-    } catch (err) { next(err); }
-  });
-
-router.route('/analysis-drafts/:articleId/:modelId/:generatedAt')
-  .get((req, res) => {
-    const { articleId, modelId, generatedAt } = req.params;
-    res.set('Cache-Control', 'no-store');
-    res.sendJson(0, 'success', getAnalysisDraftStatus(JSON.stringify([Number(articleId), modelId, generatedAt]), req.userId));
-  })
-  .post((req, res, next) => {
-    try {
-      const { articleId, modelId, generatedAt } = req.params;
-      const id = Number(articleId);
-      if (!Number.isSafeInteger(id) || id <= 0) {
-        throw Object.assign(new Error('新闻联播文章无效'), { statusCode: 400 });
-      }
-      const report = listAnalyses(id).find(item => item.modelId === modelId && item.generatedAt === generatedAt);
-      if (!report) throw Object.assign(new Error('此版本的投资分析已更新或不存在，请刷新后重试'), { statusCode: 404 });
-      const article = getArticleById(id);
-      const result = startAnalysisDraft(JSON.stringify([id, modelId, generatedAt]), req.userId, {
-        title: `投资分析｜${article.title}`,
-        body: `AI 生成 · ${report.modelLabel}\n\n${report.content}`
-      });
-      res.set('Cache-Control', 'no-store');
-      res.sendJson(0, 'success', result);
     } catch (err) { next(err); }
   });
 
