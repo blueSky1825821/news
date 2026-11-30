@@ -173,6 +173,14 @@ export const api = {
     return request('/api/wechat/browser-login', { cache: 'no-store', signal });
   },
 
+  startWechatAnalysisDraft(target) {
+    return request(`/api/wechat/analysis-drafts/${target}`, { method: 'POST' });
+  },
+
+  getWechatAnalysisDraft(target, { signal } = {}) {
+    return request(`/api/wechat/analysis-drafts/${target}`, { cache: 'no-store', signal });
+  },
+
   startWechatPublication(id) {
     return request(`/api/wechat/pushes/${id}/publication`, { method: 'POST' });
   },

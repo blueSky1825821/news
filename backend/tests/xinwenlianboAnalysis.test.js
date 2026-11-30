@@ -90,3 +90,21 @@ it('shares an in-progress automatic analysis and reuses the saved report until t
   expect(fetchModel).toHaveBeenCalledTimes(3);
   expect(listAnalyses(articleId)).toEqual([expect.objectContaining({ modelId })]);
 });
+
+
+it('protects draft status and rejects a report after its broadcast source changes', async () => {
+  const report = await generateAnalysis(articleId, 'deepseek:deepseek-flash');
+  const target = [articleId, report.modelId, report.generatedAt].map(encodeURIComponent).join('/');
+  const route = `/news/api/wechat/analysis-drafts/${target}`;
+  expect((await request(app).get(route)).status).toBe(401);
+  const reader = await login('reader@example.com');
+  expect((await request(app).post(route).set('Authorization', reader)).status).toBe(403);
+
+  const admin = await login('research@example.com');
+  const status = await request(app).get(route).set('Authorization', admin);
+  expect(status.body.data).toEqual({ status: 'idle' });
+  expect(status.headers['cache-control']).toBe('no-store');
+
+  getDb().prepare('UPDATE articles SET transcript = ? WHERE id = ?').run('更新后的正文', articleId);
+  expect((await request(app).post(route).set('Authorization', admin)).status).toBe(404);
+});
