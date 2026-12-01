@@ -162,6 +162,13 @@ export function initSchema(db) {
       status TEXT NOT NULL
     );
 
+    CREATE TABLE IF NOT EXISTS wechat_analysis_drafts (
+      reportKey TEXT NOT NULL,
+      userId INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      status TEXT NOT NULL CHECK (status IN ('draft_saved', 'draft_unknown')),
+      PRIMARY KEY (reportKey, userId)
+    );
+
     CREATE TABLE IF NOT EXISTS xinwenlianbo_tasks (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       taskDate TEXT NOT NULL UNIQUE,

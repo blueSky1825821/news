@@ -11,6 +11,7 @@ const messages = {
   publish_scan: '微信要求核验发表操作，请扫码并在手机上确认。',
   logged_in: '登录已确认，保存草稿时会尝试复用本次会话。',
   saving: '正在保存到公众号草稿箱…',
+  draft_unknown: '请到微信公众平台草稿箱核对保存结果。',
   draft_saved: '已保存到公众号草稿箱，可前往微信公众平台检查并手动发表。',
   published: '微信已确认发表成功。',
   unknown: '发表结果待核对。请到微信公众平台检查发表记录。',
@@ -18,8 +19,11 @@ const messages = {
   idle: '草稿任务已中断，请重新生成或选择内容。'
 };
 
-export default function WechatAutoPublish({ pushId, prepare, disabled, loginOnly = false }) {
-  const operationKey = loginOnly ? 'news-wechat-browser-login' : storageKey;
+export default function WechatAutoPublish({ pushId, prepare, disabled, loginOnly = false, draftOnly = false }) {
+  const operationKey = loginOnly ? 'news-wechat-browser-login'
+    : draftOnly ? 'news-wechat-analysis-draft' : storageKey;
+  const getStatus = draftOnly ? api.getWechatAnalysisDraft : api.getWechatPublication;
+  const startDraft = draftOnly ? api.startWechatAnalysisDraft : api.startWechatPublication;
   const dialogTitle = useId();
   const [jobId, setJobId] = useState(() => sessionStorage.getItem(operationKey));
   const [job, setJob] = useState(null);
@@ -38,7 +42,7 @@ export default function WechatAutoPublish({ pushId, prepare, disabled, loginOnly
       try {
         const status = await (loginOnly
           ? api.getWechatBrowserLogin({ signal })
-          : api.getWechatPublication(jobId, { signal }));
+          : getStatus(jobId, { signal }));
         if (signal.aborted) return;
         setJob(status);
         setError('');
@@ -64,7 +68,7 @@ export default function WechatAutoPublish({ pushId, prepare, disabled, loginOnly
       controller.abort();
       clearTimeout(timer);
     };
-  }, [jobId, running, starting, loginOnly, operationKey]);
+  }, [jobId, running, starting, loginOnly, operationKey, getStatus]);
 
   useEffect(() => {
     const modal = dialog.current;
@@ -82,7 +86,7 @@ export default function WechatAutoPublish({ pushId, prepare, disabled, loginOnly
       sessionStorage.setItem(operationKey, targetId);
       setJobId(targetId);
       setJob(null);
-      const result = await (loginOnly ? api.startWechatBrowserLogin() : api.startWechatPublication(targetId));
+      const result = await (loginOnly ? api.startWechatBrowserLogin() : startDraft(targetId));
       if (!pending.includes(result.status)) sessionStorage.removeItem(operationKey);
       setJob(result);
     } catch (err) {
@@ -103,12 +107,14 @@ export default function WechatAutoPublish({ pushId, prepare, disabled, loginOnly
       ? '登录任务已中断，请重新扫码。'
       : messages[job?.status || 'starting'];
   const taskMessage = job?.message || statusMessage;
-  const failed = ['failed', 'unknown', 'idle'].includes(job?.status);
-  const alreadySubmitted = jobId === pushId && ['draft_saved', 'published', 'unknown'].includes(job?.status);
+  const failed = ['failed', 'unknown', 'idle', 'draft_unknown'].includes(job?.status);
+  const alreadySubmitted = jobId === pushId && ['draft_saved', 'published', 'unknown', 'draft_unknown'].includes(job?.status);
+  const showStatus = job || starting || running;
+  const statusMatchesSelection = !draftOnly || starting || running || jobId === pushId;
   return <div className="space-y-2">
     {(loginOnly || pushId || prepare) && <button type="button" onClick={start} disabled={disabled || starting || running || alreadySubmitted}
       className="min-h-11 w-full rounded-md bg-green-700 px-4 py-2 text-sm font-medium text-white disabled:opacity-50 sm:w-auto">{loginOnly ? '扫码登录公众号' : '保存到公众号草稿箱'}</button>}
-    {(job || starting || running) && <p role={failed && !starting ? "alert" : "status"} className={failed && !starting ? "text-sm text-red-600" : "text-sm text-gray-700"}>
+    {showStatus && statusMatchesSelection && <p role={failed && !starting ? "alert" : "status"} className={failed && !starting ? "text-sm text-red-600" : "text-sm text-gray-700"}>
       {starting ? messages.starting : taskMessage}
     </p>}
     {error && <p role="alert" className="text-sm text-red-600">{error}</p>}

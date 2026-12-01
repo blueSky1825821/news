@@ -185,7 +185,9 @@ async function prepareArticle(page, push, token, broadcast, beginStep) {
   if (filledTitle.trim() !== title) throw new Error('微信图文标题校验失败。');
   beginStep('editor_body_locate', '未找到可编辑的微信图文正文输入区。');
   const summary = broadcast?.summary?.trim();
-  const lines = summary
+  const lines = push.body
+    ? push.body.split(/\r?\n/).map(line => line.trim()).filter(Boolean)
+    : summary
     ? summary.replace(/([：:；;。])\s*(?=\d{1,2}[.．、](?!\d))/g, '$1\n')
       .split(/\r?\n/).map(line => line.trim()).filter(Boolean)
     : formatHeadlineLines(push.articles);
@@ -298,7 +300,7 @@ async function selectCover(page, beginStep) {
   await visible(page, '.js_cover_preview_new, .js_cover_preview_square').waitFor();
 }
 
-async function saveDraft(page, job, id, beginStep) {
+async function saveDraft(page, job, beginStep) {
   if (new URL(page.url()).origin !== origin) throw new Error('微信编辑器地址已变化。');
   job.status = 'saving';
   beginStep('draft_save_click', '未能点击「保存为草稿」。');
@@ -355,6 +357,10 @@ async function saveDraft(page, job, id, beginStep) {
     validation.waitFor({ state: 'visible', timeout: editorReadyTimeout }).then(() => validation.innerText()),
     review.waitFor({ state: 'visible', timeout: editorReadyTimeout }).then(() => '微信要求先处理内容检测提示')
   ]).then(reason => ({ confirmed: !reason, reason }), () => ({ confirmed: false }));
+  if (job.analysis) {
+    getDb().prepare("INSERT INTO wechat_analysis_drafts (reportKey, userId, status) VALUES (?, ?, 'draft_unknown')")
+      .run(job.id, job.userId);
+  }
   await save.click();
   beginStep('draft_save_confirmation', '未能确认微信已保存草稿，请先检查草稿箱。');
   const result = await confirmation;
@@ -364,7 +370,12 @@ async function saveDraft(page, job, id, beginStep) {
     error.draftValidation = result.reason ?? (selfCheckExpected ? '微信已启用保存前内容检测，未收到草稿保存回执' : undefined);
     throw error;
   }
-  getDb().prepare("INSERT INTO wechat_publications (pushId, status) VALUES (?, 'draft_saved')").run(id);
+  if (job.analysis) {
+    getDb().prepare("UPDATE wechat_analysis_drafts SET status = 'draft_saved' WHERE reportKey = ? AND userId = ?")
+      .run(job.id, job.userId);
+  } else {
+    getDb().prepare("INSERT INTO wechat_publications (pushId, status) VALUES (?, 'draft_saved')").run(job.id);
+  }
 }
 
 async function runBrowserJob(job, push) {
@@ -417,12 +428,12 @@ async function runBrowserJob(job, push) {
       return;
     }
     job.status = 'preparing';
-    const broadcast = push.articles.length === 1 && push.articles[0].sourceType === 'xinwenlianbo'
+    const broadcast = push.articles?.length === 1 && push.articles[0].sourceType === 'xinwenlianbo'
       ? push.articles[0]
       : null;
     await prepareArticle(page, push, token, broadcast, beginStep);
     await selectCover(page, beginStep);
-    await saveDraft(page, job, push.id, beginStep);
+    await saveDraft(page, job, beginStep);
     finishStep();
     job.qr = null;
     job.status = 'draft_saved';
@@ -443,11 +454,14 @@ async function runBrowserJob(job, push) {
         ? '网络变化中断了微信编辑器脚本加载，重试后仍未恢复。'
         : '微信编辑器主体未加载，已尝试重新打开。';
     }
-    const stored = push && getDb().prepare('SELECT status FROM wechat_publications WHERE pushId = ?').get(push.id);
-    job.status = stored?.status || 'failed';
+    const stored = job.analysis ? getStoredAnalysisDraft(job.id, job.userId)
+      : push && getDb().prepare('SELECT status FROM wechat_publications WHERE pushId = ?').get(push.id)?.status;
+    job.status = stored || 'failed';
     const reason = error.draftValidation ? `${error.draftValidation}。`
       : error.name === 'TimeoutError' ? '等待微信页面响应超时。' : '';
-    job.message = job.status === 'unknown'
+    job.message = job.status === 'draft_unknown'
+      ? `${reason}请到微信公众平台草稿箱核对保存结果。`
+      : job.status === 'unknown'
       ? `${failure}${reason}请到微信公众平台检查发表记录。同一选稿已锁定。`
       : `${failure}${reason}`;
     job.qr = null;
@@ -483,7 +497,7 @@ export function startBrowserLogin(userId) {
 }
 
 export function getPublicationStatus(id, userId) {
-  if (activeJob?.id === id && activeJob.userId === userId) {
+  if (!activeJob?.analysis && activeJob?.id === id && activeJob.userId === userId) {
     const { status, qr, message } = activeJob;
     return { status, qr, message };
   }
@@ -491,11 +505,36 @@ export function getPublicationStatus(id, userId) {
   return { status: stored?.status || 'idle' };
 }
 
+function getStoredAnalysisDraft(id, userId) {
+  return getDb().prepare('SELECT status FROM wechat_analysis_drafts WHERE reportKey = ? AND userId = ?')
+    .get(id, userId)?.status;
+}
+
+export function getAnalysisDraftStatus(id, userId) {
+  if (activeJob?.analysis && activeJob.id === id && activeJob.userId === userId) {
+    const { status, qr, message } = activeJob;
+    return { status, qr, message };
+  }
+  return { status: getStoredAnalysisDraft(id, userId) || 'idle' };
+}
+
+export function startAnalysisDraft(id, userId, article) {
+  const current = getAnalysisDraftStatus(id, userId);
+  if (activeJob && !activeJob.finished) {
+    if (activeJob.analysis && activeJob.id === id && activeJob.userId === userId) return current;
+    throw httpError('已有公众号任务正在进行，请稍候。', 409);
+  }
+  if (['draft_saved', 'draft_unknown'].includes(current.status)) return current;
+  activeJob = { id, userId, analysis: true, status: 'starting', qr: null, finished: false };
+  void runBrowserJob(activeJob, article);
+  return getAnalysisDraftStatus(id, userId);
+}
+
 export function startPublication(id, userId) {
   const push = getPush(id);
   if (!push) throw httpError('新闻列表不存在', 404);
   if (activeJob && !activeJob.finished) {
-    if (activeJob.id === id && activeJob.userId === userId) return getPublicationStatus(id, userId);
+    if (!activeJob.analysis && activeJob.id === id && activeJob.userId === userId) return getPublicationStatus(id, userId);
     throw httpError('已有公众号任务正在进行，请稍候。', 409);
   }
   const current = getPublicationStatus(id, userId);

@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { api } from '../services/api.js';
+import WechatAutoPublish from './WechatAutoPublish.jsx';
 
 export default function InvestmentAnalysis({ articleId, isAdmin }) {
   const [reports, setReports] = useState(null);
@@ -45,6 +46,8 @@ export default function InvestmentAnalysis({ articleId, isAdmin }) {
 
   const report = reports?.find(item => item.modelId === selectedReport) ?? reports?.[0];
 
+  const draftTarget = report && [articleId, report.modelId, report.generatedAt].map(encodeURIComponent).join('/');
+
   return (
     <section className="mt-6 rounded-lg border border-gray-200 bg-gray-50 p-4" aria-label="投资分析">
       <h2 className="text-lg font-semibold text-gray-900">投资分析</h2>
@@ -69,6 +72,9 @@ export default function InvestmentAnalysis({ articleId, isAdmin }) {
       {readError && <p role="alert" className="mt-2 text-sm text-red-700">{readError}</p>}
       {!reports && !readError && <p role="status" className="mt-2 text-sm text-gray-600">正在加载分析…</p>}
       {reports?.length === 0 && <p className="mt-2 text-sm text-gray-600">本期暂无投资分析。</p>}
+      {isAdmin && <div className="mt-3">
+        <WechatAutoPublish draftOnly pushId={draftTarget} disabled={busy} />
+      </div>}
       {report && (
         <div className="mt-3">
           {reports.length > 1 && (
