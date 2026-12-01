@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { chmod, mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { access, chmod, mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { setTimeout as pause } from 'node:timers/promises';
 import { formatHeadlineLines, moreNewsText, moreNewsUrl } from '../../../shared/wechatPublication.js';
@@ -35,6 +35,10 @@ function button(scope, label) {
 function loginToken(page) {
   const url = new URL(page.url());
   return url.origin === origin && url.pathname === '/cgi-bin/home' && url.searchParams.get('token');
+}
+
+function browserSessionPath(userId) {
+  return join(dirname(getDb().location() || ''), 'wechat-browser', `admin-${userId}.json`);
 }
 
 function operationLog(job, event, fields = {}, level = 'info') {
@@ -87,6 +91,7 @@ async function login(page, context, job, sessionPath, beginStep) {
       scanTabClicked = true;
       operationLog(job, 'login.scan_tab_selected');
     }
+    if (job.unattended && await qr.isVisible()) return null;
     if (await expired.isVisible()) {
       job.status = 'login_scan';
       job.qr = null;
@@ -398,10 +403,10 @@ async function runBrowserJob(job, push) {
     beginStep('browser_launch', '无法启动公众号浏览器。请查看后端操作日志。');
     browser = await launchWechatBrowser();
     beginStep('session_restore', '无法读取公众号登录会话。');
-    const dir = join(dirname(getDb().location() || ''), 'wechat-browser');
+    const sessionPath = browserSessionPath(job.userId);
+    const dir = dirname(sessionPath);
     await mkdir(dir, { recursive: true, mode: 0o700 });
     await chmod(dir, 0o700);
-    const sessionPath = join(dir, `admin-${job.userId}.json`);
     const saved = await readFile(sessionPath, 'utf8').catch(error => {
       if (error.code !== 'ENOENT') throw error;
       return undefined;
@@ -419,7 +424,7 @@ async function runBrowserJob(job, push) {
     operationLog(job, 'session.loaded', { restored: Boolean(storageState) });
     const token = await login(page, context, job, sessionPath, beginStep);
     if (!token) {
-      failure = '登录等待超时，请重新发起扫码登录。';
+      failure = job.unattended ? '公众号登录已失效，请先在系统中重新扫码登录。' : '登录等待超时，请重新发起扫码登录。';
       throw new Error(failure);
     }
     if (!push) {
@@ -492,7 +497,7 @@ export function startBrowserLogin(userId) {
     throw httpError('已有公众号任务正在进行，请稍候。', 409);
   }
   activeJob = lastLogin = { userId, status: 'starting', qr: null, finished: false };
-  void runBrowserJob(activeJob);
+  activeJob.completion = runBrowserJob(activeJob);
   return getBrowserLoginStatus(userId);
 }
 
@@ -526,8 +531,34 @@ export function startAnalysisDraft(id, userId, article) {
   }
   if (['draft_saved', 'draft_unknown'].includes(current.status)) return current;
   activeJob = { id, userId, analysis: true, status: 'starting', qr: null, finished: false };
-  void runBrowserJob(activeJob, article);
+  activeJob.completion = runBrowserJob(activeJob, article);
   return getAnalysisDraftStatus(id, userId);
+}
+
+export async function saveBroadcastDraft(date, article, adminIds) {
+  const id = `xinwenlianbo:${date}`;
+  let userId;
+  for (const candidate of adminIds) {
+    if (await access(browserSessionPath(candidate)).then(() => true, () => false)) {
+      userId = candidate;
+      break;
+    }
+  }
+  if (userId === undefined) return { status: 'failed', message: '请先在系统中扫码登录微信公众号。' };
+
+  while (activeJob && !activeJob.finished) await activeJob.completion;
+  const stored = getDb().prepare('SELECT status FROM wechat_analysis_drafts WHERE reportKey = ? LIMIT 1').get(id);
+  if (stored) return stored;
+
+  const job = { id, userId, analysis: true, unattended: true, status: 'starting', qr: null, finished: false };
+  activeJob = job;
+  job.completion = runBrowserJob(job, {
+    title: article.title,
+    body: article.transcript || article.summary,
+    articles: [{ sourceType: 'xinwenlianbo', summary: article.summary }]
+  });
+  await job.completion;
+  return { status: job.status, message: job.message };
 }
 
 export function startPublication(id, userId) {
@@ -540,6 +571,6 @@ export function startPublication(id, userId) {
   const current = getPublicationStatus(id, userId);
   if (['draft_saved', 'published', 'unknown'].includes(current.status)) return current;
   activeJob = { id, userId, status: 'starting', qr: null, finished: false };
-  void runBrowserJob(activeJob, push);
+  activeJob.completion = runBrowserJob(activeJob, push);
   return getPublicationStatus(id, userId);
 }

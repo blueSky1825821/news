@@ -2,9 +2,11 @@ import { jest } from '@jest/globals';
 import { closeDb, getDb } from '../src/db.js';
 
 const collectCctvNews = jest.fn();
+const saveBroadcastDraft = jest.fn();
 const originalUrl = 'https://tv.cctv.com/2026/11/23/VIDEfull.shtml';
 const news = { status: 'ready', originalUrl, text: '本期节目主要内容：\n1.第一条新闻；\n2.第二条新闻。' };
 jest.unstable_mockModule('../src/services/xinwenlianbo/cctv.js', () => ({ collectCctvNews }));
+jest.unstable_mockModule('../src/services/wechatPublisher.js', () => ({ saveBroadcastDraft }));
 
 const { getXinwenlianboDate, getXinwenlianboStatus, getXinwenlianboRecord, listXinwenlianboRecords,
   startXinwenlianboTask, deleteXinwenlianboRecord, runXinwenlianboTask } =
@@ -14,6 +16,7 @@ describe('Xinwenlianbo CCTV task', () => {
   beforeEach(() => {
     process.env.DB_PATH = ':memory:';
     collectCctvNews.mockReset().mockResolvedValue(news);
+    saveBroadcastDraft.mockReset().mockResolvedValue({ status: 'draft_saved' });
     getDb().prepare("INSERT INTO sources (name, rssUrl, category, type) VALUES (?, ?, 'xinwenlianbo', 'xinwenlianbo')")
       .run('CCTV', 'https://example.test/live.m3u8');
   });
@@ -35,6 +38,8 @@ describe('Xinwenlianbo CCTV task', () => {
     const article = getDb().prepare('SELECT content, originalUrl FROM articles WHERE id = ?').get(articleId);
     expect(article.originalUrl).toBe(originalUrl);
     expect(article.content).toBe('<p>本期节目主要内容：</p><p>1.第一条新闻；</p><p>2.第二条新闻。</p>');
+    expect(saveBroadcastDraft).toHaveBeenCalledTimes(1);
+    expect(saveBroadcastDraft).toHaveBeenCalledWith(date, expect.objectContaining({ id: articleId, transcript: news.text }), expect.any(Array));
 
     collectCctvNews.mockResolvedValueOnce({ ...news, text: '更新的简介。' });
     await expect(startXinwenlianboTask(date, { force: true }).completion).resolves.toMatchObject({ articleId });
@@ -42,10 +47,26 @@ describe('Xinwenlianbo CCTV task', () => {
       .toContain('更新的简介。');
   });
 
-  it('retries when CCTV has not published the full episode', async () => {
+  it('publishes numbered headlines and a linked footer', async () => {
+    const text = '本期节目主要内容：\n1. 新闻 & 主题；\n2. 国际联播快讯：\n（1）国际要闻。';
+    const headlines = ['新闻 & 主题', '国际联播快讯'];
+    collectCctvNews.mockResolvedValueOnce({ ...news, text, headlines });
+
+    const { articleId } = await startXinwenlianboTask('2026-12-01').completion;
+    const article = getDb().prepare('SELECT content, transcript, headlines FROM articles WHERE id = ?').get(articleId);
+    expect(article.content).toBe('<p><strong>本期节目主要内容：</strong></p>' +
+      '<p><strong>1.</strong> 新闻 &amp; 主题；</p><p><strong>2.</strong> 国际联播快讯：</p>' +
+      '<p>（1）国际要闻。</p>' +
+      '<p>查看更多：<a href="http://q7banlife.me/news/">http://q7banlife.me/news/</a></p>');
+    expect(article.transcript).toBe(text);
+    expect(JSON.parse(article.headlines)).toEqual(headlines);
+  });
+
+  it('retries when CCTV has not published the closing segment', async () => {
     const date = getXinwenlianboDate();
     collectCctvNews.mockResolvedValueOnce({ status: 'pending', message: '尚未发布' });
     await expect(runXinwenlianboTask(date)).resolves.toEqual({ status: 'pending' });
+    expect(saveBroadcastDraft).not.toHaveBeenCalled();
     expect(getXinwenlianboStatus().status).toBe('pending');
     expect(getDb().prepare('SELECT id FROM articles').all()).toEqual([]);
     await expect(runXinwenlianboTask(date)).resolves.toMatchObject({ status: 'completed' });

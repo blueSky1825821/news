@@ -1,10 +1,12 @@
-import React, { useEffect, useLayoutEffect, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useState } from 'react';
 import { Link, useLocation, useNavigationType, useSearchParams } from 'react-router-dom';
 import { api } from '../services/api.js';
 import NewsCard from './NewsCard.jsx';
 import SourceFilter from './SourceFilter.jsx';
 import HotSidebar from './HotSidebar.jsx';
 import NewsPagination from './NewsPagination.jsx';
+import MobileNewsPagination from './MobileNewsPagination.jsx';
+import useMobileNewsPages from '../hooks/useMobileNewsPages.js';
 
 const scrollPositions = new Map();
 
@@ -45,6 +47,9 @@ export default function NewsList({ activeArticleId, onPlaySingle, onPlayAll, def
 
   const [categories, setCategories] = useState([]);
   const [categoryError, setCategoryError] = useState(false);
+  const [sourceError, setSourceError] = useState(false);
+  const [categoryAttempt, setCategoryAttempt] = useState(0);
+  const [sourceAttempt, setSourceAttempt] = useState(0);
   const [refresh, setRefresh] = useState(0);
   const interests = user?.categories || [];
   const interestFilter = interests.join(',');
@@ -56,25 +61,33 @@ export default function NewsList({ activeArticleId, onPlaySingle, onPlayAll, def
 
   useEffect(() => {
     let active = true;
+    setCategoryError(false);
     api.getCategories()
       .then((data) => { if (active) setCategories(data?.categories || []); })
       .catch(() => { if (active) setCategoryError(true); });
-    const triggeredAt = new Date().toISOString();
+    return () => { active = false; };
+  }, [categoryAttempt]);
+
+  useEffect(() => {
+    let active = true;
+    setSourceError(false);
     api.getSources()
       .then((data) => { if (active) setSources(data || []); })
-      .catch((err) => console.error(`[triggeredAt=${triggeredAt}]`, '加载新闻来源失败', err));
+      .catch(() => { if (active) setSourceError(true); });
     return () => { active = false; };
-  }, []);
+  }, [sourceAttempt]);
 
   const categoryFilter = channel === 'interests' ? interestFilter : channel;
+  const loadPage = useCallback((pageNumber, signal) => api.getArticles({
+    page: pageNumber, limit: 20, view: 'card', sourceId: selectedSourceId, date, q: query,
+    category: categoryFilter ? categoryFilter.split(',') : undefined
+  }, { signal }), [selectedSourceId, date, query, categoryFilter]);
+
   useEffect(() => {
     const controller = new AbortController();
     setLoading(true);
     setError('');
-    api.getArticles({
-      page, limit: 20, view: 'card', sourceId: selectedSourceId, date, q: query,
-      category: categoryFilter ? categoryFilter.split(',') : undefined
-    }, { signal: controller.signal })
+    loadPage(page, controller.signal)
       .then((data) => {
         if (controller.signal.aborted) return;
         setArticles(data.items || []);
@@ -87,7 +100,9 @@ export default function NewsList({ activeArticleId, onPlaySingle, onPlayAll, def
         if (!controller.signal.aborted) setLoading(false);
       });
     return () => controller.abort();
-  }, [page, selectedSourceId, categoryFilter, date, query, refresh, user?.id]);
+  }, [page, loadPage, refresh, user?.id]);
+
+  const mobile = useMobileNewsPages(articles, loading || error ? null : pagination, loadPage);
 
   useLayoutEffect(() => {
     if (!loading && !error && navigationType === 'POP' && scrollPositions.has(locationKey)) {
@@ -137,8 +152,31 @@ export default function NewsList({ activeArticleId, onPlaySingle, onPlayAll, def
   const filtered = channel || selectedSourceId || date || query;
   const showHeadlines = !filtered && page === 1 && groups.length >= 4;
   const [lead, ...briefs] = showHeadlines ? groups.slice(0, 4) : [];
-  const latest = showHeadlines ? groups.slice(4) : groups;
+  const latest = [...(showHeadlines ? groups.slice(4) : groups), ...groupReports(mobile.items)];
   const queue = groups.map(({ article }) => article);
+  const playContinuously = () => {
+    let lastPage = pagination.page;
+    let finalPage = pagination.totalPages;
+    const seen = new Set(articles.map(({ id }) => id));
+    const loadMore = async (signal) => {
+      while (lastPage < finalPage && !signal.aborted) {
+        const nextPage = lastPage + 1;
+        const data = await api.getArticles({
+          page: nextPage, limit: pagination.limit, view: 'card', sourceId: selectedSourceId,
+          date, q: query, category: categoryFilter ? categoryFilter.split(',') : undefined
+        }, { signal });
+        if (signal.aborted) break;
+        lastPage = nextPage;
+        finalPage = Math.min(finalPage, data.pagination?.totalPages ?? finalPage);
+        const fresh = (data.items || []).filter(({ id }) => !seen.has(id));
+        fresh.forEach(({ id }) => seen.add(id));
+        const next = groupReports(fresh).map(({ article }) => article);
+        if (next.length) return { articles: next, hasMore: lastPage < finalPage };
+      }
+      return { articles: [], hasMore: false };
+    };
+    onPlayAll?.(queue, selectedMode, lastPage < finalPage ? loadMore : null);
+  };
   const renderStory = ({ article, related }, variant) => (
     <NewsCard
       key={article.id}
@@ -177,7 +215,10 @@ export default function NewsList({ activeArticleId, onPlaySingle, onPlayAll, def
             </button>
           ))}
         </div>
-        {categoryError && <p className="mt-2 text-sm text-gray-600" role="status">暂时无法加载分类</p>}
+        {categoryError && <div className="mt-2 flex flex-wrap items-center gap-2">
+          <p className="text-sm" role="status">暂时无法加载分类</p>
+          <button type="button" className="news-listen" onClick={() => setCategoryAttempt(value => value + 1)}>重试加载分类</button>
+        </div>}
       </section>
       <div aria-busy={loading}>
         <header className="news-section-header">
@@ -190,11 +231,11 @@ export default function NewsList({ activeArticleId, onPlaySingle, onPlayAll, def
               <option value="full">全文</option>
             </select>
             <button
-              onClick={() => onPlayAll?.(queue, selectedMode)}
+              onClick={playContinuously}
               disabled={loading || !!error || articles.length === 0}
               className="news-primary"
             >
-              <span aria-hidden="true">▶</span> 播报本页{!loading && !error && queue.length > 0 ? ` · ${queue.length} 条` : ''}
+              <span aria-hidden="true">▶</span> 连续播报
             </button>
           </div>
         </header>
@@ -217,7 +258,11 @@ export default function NewsList({ activeArticleId, onPlaySingle, onPlayAll, def
           </label>
           <div className="news-filter-field">
             <span>新闻来源</span>
-            <SourceFilter sources={sourceOptions} selectedId={selectedSourceId} onChange={handleSourceChange} />
+            <SourceFilter sources={sourceOptions} selectedId={selectedSourceId} onChange={handleSourceChange} disabled={sourceError} />
+            {sourceError && <div className="flex flex-wrap items-center gap-2">
+              <p role="status">暂时无法加载来源</p>
+              <button type="button" className="news-listen" onClick={() => setSourceAttempt(value => value + 1)}>重试加载来源</button>
+            </div>}
           </div>
           {filtered && <button type="button" className="news-action" onClick={() => {
             setSearch('');
@@ -262,7 +307,8 @@ export default function NewsList({ activeArticleId, onPlaySingle, onPlayAll, def
               </section>
             )}
 
-            <NewsPagination key={pagination.page} {...pagination} onChange={handlePageChange} />
+            {mobile.isPhone ? <MobileNewsPagination {...mobile} />
+              : <NewsPagination key={pagination.page} {...pagination} onChange={handlePageChange} />}
           </>
         )}
       </div>

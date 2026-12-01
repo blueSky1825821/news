@@ -37,6 +37,13 @@ export default function NewsDetail({ user, onPlaySingle, isAdmin = false, massSe
   }, [id, attempt, user?.id]);
 
   useEffect(() => {
+    if (loading || error || String(article?.id) !== id || !article?.title) return;
+    const previousTitle = document.title;
+    document.title = `${article.title} · 闻序`;
+    return () => { document.title = previousTitle; };
+  }, [article, error, id, loading]);
+
+  useEffect(() => {
     setIsFlagged(false);
     if (!article?.id || !isAdmin) return;
     let current = true;

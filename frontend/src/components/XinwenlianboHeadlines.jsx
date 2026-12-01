@@ -5,8 +5,8 @@ export default function XinwenlianboHeadlines({ headlines, className }) {
         <li key={index}>
           {title}
           {subitems.length > 0 && (
-            <ol className="mb-1 list-decimal pl-5">
-              {subitems.map((item, position) => <li key={position}>{item}</li>)}
+            <ol className="mb-1 list-none pl-5">
+              {subitems.map((item, position) => <li key={position}>（{position + 1}）{item}</li>)}
             </ol>
           )}
         </li>

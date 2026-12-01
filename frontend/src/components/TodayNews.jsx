@@ -3,6 +3,11 @@ import { Link } from 'react-router-dom';
 import { api } from '../services/api.js';
 import NewsCard from './NewsCard.jsx';
 import NewsPagination from './NewsPagination.jsx';
+import MobileNewsPagination from './MobileNewsPagination.jsx';
+import useMobileNewsPages from '../hooks/useMobileNewsPages.js';
+
+const empty = [];
+const loadPage = (page, signal) => api.getTodayArticles({ page, limit: 20 }, { signal });
 
 export default function TodayNews({ activeArticleId, onPlaySingle, user }) {
   const [page, setPage] = useState(1);
@@ -10,13 +15,14 @@ export default function TodayNews({ activeArticleId, onPlaySingle, user }) {
   const [result, setResult] = useState(null);
   const [error, setError] = useState(null);
   const loading = !result && !error;
-  const { items: articles = [], pagination } = result ?? {};
+  const { items: articles = empty, pagination } = result ?? {};
+  const mobile = useMobileNewsPages(articles, pagination, loadPage);
 
   useEffect(() => {
     const controller = new AbortController();
     setResult(null);
     setError(null);
-    api.getTodayArticles({ page, limit: 20 }, { signal: controller.signal })
+    loadPage(page, controller.signal)
       .then(data => { if (!controller.signal.aborted) setResult(data); })
       .catch(err => { if (!controller.signal.aborted) setError(err.message || '加载失败'); });
     return () => controller.abort();
@@ -48,7 +54,7 @@ export default function TodayNews({ activeArticleId, onPlaySingle, user }) {
             共 {pagination.total} 篇，按发布时间倒序展示
           </p>
           <div className="news-feed">
-            {articles.map((article) => (
+            {[...articles, ...mobile.items].map((article) => (
               <NewsCard
                 key={article.id}
                 article={article}
@@ -59,11 +65,12 @@ export default function TodayNews({ activeArticleId, onPlaySingle, user }) {
             ))}
           </div>
 
-          <NewsPagination key={pagination.page} {...pagination} onChange={(next) => {
+          {mobile.isPhone ? <MobileNewsPagination {...mobile} />
+          : <NewsPagination key={pagination.page} {...pagination} onChange={(next) => {
             if (next === page) return;
             setPage(next);
             window.scrollTo(0, 0);
-          }} />
+          }} />}
         </>
       )}
     </div>

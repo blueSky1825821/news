@@ -1,5 +1,5 @@
 import { lazy, Suspense } from 'react';
-import { Navigate, Route, Routes } from 'react-router-dom';
+import { Link, Navigate, Route, Routes } from 'react-router-dom';
 import NewsList from './components/NewsList.jsx';
 
 const NewsDetail = lazy(() => import('./components/NewsDetail.jsx'));
@@ -66,6 +66,12 @@ export default function AppRoutes({
         <Route path="/forgot-password" element={<ForgotPassword />} />
         <Route path="/reset-password" element={<ResetPassword />} />
         <Route path="/register" element={<RegisterForm onRegister={onRegister} />} />
+        <Route path="*" element={
+          <section className="news-message" aria-labelledby="page-not-found">
+            <h1 id="page-not-found" className="mb-3 text-xl font-semibold">页面不存在</h1>
+            <Link to="/" className="news-listen">返回新闻首页</Link>
+          </section>
+        } />
       </Routes>
     </Suspense>
   );

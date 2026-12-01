@@ -1,6 +1,7 @@
 import { getDb, withWriteTransaction } from '../../db.js';
 import { insertArticle } from '../../models/article.js';
 import { escapeHtml } from '../../utils/html.js';
+import { moreNewsUrl } from '../../../../shared/wechatPublication.js';
 
 export const INTRODUCTION_FORMAT = 'cctv-full-introduction';
 
@@ -57,9 +58,14 @@ export function markFailed(date, message) {
 export function publishIntroduction(date, sourceId, news) {
   const title = `${date} 新闻联播主要内容`;
   const { originalUrl, text } = news;
-  const content = text.split('\n').map(line => `<p>${escapeHtml(line)}</p>`).join('');
+  const content = text.split('\n').map((line, index) => {
+    const escaped = escapeHtml(line);
+    if (!news.headlines) return `<p>${escaped}</p>`;
+    if (index === 0) return `<p><strong>${escaped}</strong></p>`;
+    return `<p>${escaped.replace(/^(\d+\.) /, '<strong>$1</strong> ')}</p>`;
+  }).join('') + (news.headlines ? `<p>查看更多：<a href="${moreNewsUrl}">${moreNewsUrl}</a></p>` : '');
   const summary = text;
-  const headlines = JSON.stringify([...text.matchAll(/(?:^|[\s：；])\d{1,2}[.．、]([^；。\n]+)/g)]
+  const headlines = JSON.stringify(news.headlines ?? [...text.matchAll(/(?:^|[\s：；])\d{1,2}[.．、]([^；。\n]+)/g)]
     .map(([, headline]) => headline.trim()).filter(Boolean));
   return withWriteTransaction(db => {
     const existing = db.prepare('SELECT id FROM articles WHERE sourceId = ? AND title IN (?, ?) ORDER BY id DESC LIMIT 1')

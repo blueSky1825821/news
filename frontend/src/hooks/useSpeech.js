@@ -39,9 +39,11 @@ export function useSpeech(options = {}) {
   const [voices, setVoices] = useState([]);
   const [playbackError, setPlaybackError] = useState('');
   const [isLoadingArticle, setIsLoadingArticle] = useState(false);
+  const [isLoadingPage, setIsLoadingPage] = useState(false);
 
   const playbackRef = useRef(null);
   const queueRef = useRef([]);
+  const loadMoreRef = useRef(null);
   const currentIndexRef = useRef(0);
   const optionsRef = useRef({ rate, pitch, voiceURI, englishVoiceURI });
 
@@ -74,9 +76,34 @@ export function useSpeech(options = {}) {
 
   const playNext = useCallback(() => {
     setIsLoadingArticle(false);
+    setIsLoadingPage(false);
     const index = currentIndexRef.current;
     const item = queueRef.current[index];
     if (item === undefined) {
+      if (loadMoreRef.current) {
+        const controller = new AbortController();
+        const playback = { controller, paused: false, startPending: null };
+        playbackRef.current = playback;
+        setIsLoadingPage(true);
+        loadMoreRef.current(controller.signal).then(({ items, hasMore }) => {
+          if (playbackRef.current !== playback) return;
+          if (!hasMore) loadMoreRef.current = null;
+          queueRef.current = queueRef.current.concat(items);
+          if (items.length) setTotal(queueRef.current.length);
+          const continuePlayback = () => {
+            if (items.length) setCurrentIndex(index);
+            playNext();
+          };
+          if (items.length && playback.paused) playback.startPending = continuePlayback;
+          else continuePlayback();
+        }).catch(() => {
+          if (playbackRef.current !== playback) return;
+          loadMoreRef.current = null;
+          setPlaybackError('无法加载后续新闻，请重新开始连续播报。');
+          playNext();
+        });
+        return;
+      }
       playbackRef.current = null;
       setIsPlaying(false);
       setTotal(0);
@@ -165,13 +192,14 @@ export function useSpeech(options = {}) {
     }
   }, []);
 
-  const playQueue = useCallback((items) => {
-    if (!isSupported || !items?.length) return;
+  const playQueue = useCallback((items, startIndex = 0, loadMore = null) => {
+    if (!isSupported || !items?.[startIndex]) return;
     cancelPlayback();
     setPlaybackError('');
     queueRef.current = items;
-    currentIndexRef.current = 0;
-    setCurrentIndex(0);
+    loadMoreRef.current = loadMore;
+    currentIndexRef.current = startIndex;
+    setCurrentIndex(startIndex);
     setTotal(items.length);
     setIsPlaying(true);
     window.speechSynthesis.resume();
@@ -201,7 +229,9 @@ export function useSpeech(options = {}) {
   const stop = useCallback(() => {
     cancelPlayback();
     queueRef.current = [];
+    loadMoreRef.current = null;
     setIsLoadingArticle(false);
+    setIsLoadingPage(false);
     currentIndexRef.current = 0;
     setCurrentIndex(0);
     setTotal(0);
@@ -210,10 +240,11 @@ export function useSpeech(options = {}) {
 
   const next = useCallback(() => {
     const index = currentIndexRef.current + 1;
-    if (!playbackRef.current || index >= queueRef.current.length) return;
+    if (!playbackRef.current || currentIndexRef.current >= queueRef.current.length
+      || (index >= queueRef.current.length && !loadMoreRef.current)) return;
     cancelPlayback();
     currentIndexRef.current = index;
-    setCurrentIndex(index);
+    if (index < queueRef.current.length) setCurrentIndex(index);
     setIsPlaying(true);
     window.speechSynthesis.resume();
     playNext();
@@ -229,6 +260,8 @@ export function useSpeech(options = {}) {
     voices,
     playbackError,
     isLoadingArticle,
+    isLoadingPage,
+    hasMore: !!loadMoreRef.current,
     playQueue,
     playSingle,
     pause,

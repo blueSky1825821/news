@@ -62,6 +62,8 @@ export default function App() {
     voices,
     playbackError,
     isLoadingArticle,
+    isLoadingPage,
+    hasMore,
     playQueue,
     playSingle,
     pause,
@@ -74,6 +76,7 @@ export default function App() {
   const [playMode, setPlayMode] = useState('');
   const [playbackNotice, setPlaybackNotice] = useState('');
   const playingArticlesRef = useRef([]);
+  const loadMoreArticlesRef = useRef(null);
 
   useEffect(() => {
     if (total > 0 && playingArticlesRef.current.length > 0) {
@@ -86,16 +89,27 @@ export default function App() {
     }
   }, [currentIndex, total]);
 
-  const handlePlayAll = (articles, mode) => {
+  const startPlayback = (articles, mode, loadMore, startIndex = 0) => {
     if (!isSupported || !articles.length) return;
     setPlayMode(mode);
     setPlaybackNotice('');
     playingArticlesRef.current = articles;
-    setActiveArticleId(articles[0]?.id || null);
-    playQueue(articles.map(article => articlePlayback(article, mode, (title) => {
+    loadMoreArticlesRef.current = loadMore;
+    setActiveArticleId(articles[startIndex]?.id || null);
+    const toPlaybackItem = (article) => articlePlayback(article, mode, (title) => {
       setPlaybackNotice(`《${title}》暂无可播报的全文，已改为播报标题和可用摘要。`);
-    })));
+    });
+    playQueue(articles.map(toPlaybackItem), startIndex, loadMore && (async (signal) => {
+      const { articles: nextArticles, hasMore } = await loadMore(signal);
+      if (!signal.aborted) {
+        playingArticlesRef.current = playingArticlesRef.current.concat(nextArticles);
+        if (!hasMore) loadMoreArticlesRef.current = null;
+      }
+      return { items: nextArticles.map(toPlaybackItem), hasMore };
+    }));
   };
+
+  const handlePlayAll = (articles, mode, loadMore = null) => startPlayback(articles, mode, loadMore);
 
   const handlePlaySingle = (article, mode = settings.defaultMode) => handlePlayAll([article], mode);
 
@@ -119,12 +133,12 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-screen pb-20">
+    <div className="flex min-h-screen flex-col">
       <a className="news-skip-link" href="#main-content">跳到正文</a>
       <Navbar user={user} isLoading={isLoading} onLogout={handleLogout} />
 
       <EmailVerificationBanner key={user?.id} user={user} />
-      <main id="main-content" className="news-shell news-main" tabIndex={-1}>
+      <main id="main-content" className="news-shell news-main flex-1" tabIndex={-1}>
         {!isSupported && <p className="mb-4 text-sm text-gray-500">当前浏览器不支持语音播报，可以正常阅读新闻。</p>}
         {playbackError && <p className="mb-4 text-sm text-red-700" role="alert">{playbackError}</p>}
         <AppRoutes user={user} isLoading={isLoading} massSendEnabled={massSendEnabled}
@@ -137,11 +151,16 @@ export default function App() {
       <AutoPlayBar
         currentIndex={currentIndex}
         total={total}
+        title={playingArticlesRef.current[currentIndex]?.title}
         isPlaying={isPlaying}
         isLoadingArticle={isLoadingArticle}
+        isLoadingPage={isLoadingPage}
+        hasMore={hasMore}
         mode={playMode}
         notice={playbackNotice}
-        onChangeMode={(mode) => handlePlayAll(playingArticlesRef.current.slice(currentIndex), mode)}
+        onChangeMode={(mode) => startPlayback(
+          playingArticlesRef.current, mode, loadMoreArticlesRef.current, currentIndex
+        )}
         onPause={pause}
         onResume={resume}
         onNext={next}

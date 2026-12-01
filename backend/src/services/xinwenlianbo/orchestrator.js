@@ -1,10 +1,12 @@
 import { logConsole } from '../../utils/logger.js';
 import { getAdminEmails, getUserRole } from '../../middleware/auth.js';
 import { findUserByEmail } from '../../models/user.js';
+import { getArticleById } from '../../models/article.js';
 import { getSetting } from '../../models/settings.js';
 import { runAutomaticAnalysis } from './analysis.js';
 import { collectCctvNews } from './cctv.js';
 import { sendXinwenlianboReadyEmail } from '../mailer.js';
+import { saveBroadcastDraft } from '../wechatPublisher.js';
 import {
   findTaskByDate, findTaskById, hasPublishedIntroduction, findBroadcastSource,
   markCollecting, markPending, markFailed, publishIntroduction, listTasks, deleteTask
@@ -96,13 +98,27 @@ export async function runXinwenlianboTask(date) {
   }
 }
 
-async function notifyAdministrators(date) {
-  const admins = getAdminEmails().map(findUserByEmail).filter(user => getUserRole(user) === 'admin');
+function administrators() {
+  return getAdminEmails().map(findUserByEmail).filter(user => getUserRole(user) === 'admin');
+}
+
+async function notifyAdministrators(date, admins) {
   const results = await Promise.allSettled(admins.map(({ email }) => sendXinwenlianboReadyEmail(email, date)));
   const failed = results.filter(result => result.status === 'rejected').length;
   logConsole(failed ? 'error' : 'log', '[Xinwenlianbo] Administrator notification', {
     date, sent: results.length - failed, failed
   });
+}
+
+async function saveWechatDraft(date, articleId, admins) {
+  try {
+    const result = await saveBroadcastDraft(date, getArticleById(articleId), admins.map(({ id }) => id));
+    logConsole(result.status === 'draft_saved' ? 'log' : 'error', '[Xinwenlianbo] WeChat draft', {
+      date, articleId, ...result
+    });
+  } catch (err) {
+    logStepFailure(date, 'wechat-draft', err);
+  }
 }
 
 async function processCctvNews(date, sourceId, notify) {
@@ -117,12 +133,15 @@ async function processCctvNews(date, sourceId, notify) {
     beginStep('publish-introduction');
     const result = publishIntroduction(date, sourceId, news);
     logConsole('log', '[Xinwenlianbo] Task completed', { date, articleId: result.articleId, ...currentProgress() });
-    if (notify) notifyAdministrators(date).catch(err => {
+    const admins = administrators();
+    const draft = saveWechatDraft(date, result.articleId, admins);
+    if (notify) notifyAdministrators(date, admins).catch(err => {
       logConsole('error', '[Xinwenlianbo] Administrator notification failed', { date, code: err.code });
     });
     runAutomaticAnalysis(result.articleId).catch(err => {
       logConsole('error', '[Xinwenlianbo] Automatic analysis failed', { date, articleId: result.articleId, message: err.message });
     });
+    await draft;
     return result;
   } catch (err) {
     const progress = currentProgress();

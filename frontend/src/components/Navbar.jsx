@@ -1,5 +1,6 @@
 import { Link, NavLink } from 'react-router-dom';
-import logo from '../../../wenxu.png';
+import logo from '../assets/wenxu-160.png';
+import logoRetina from '../assets/wenxu-320.png';
 import ThemeSwitch from './ThemeSwitch.jsx';
 
 export default function Navbar({ user, isLoading, onLogout }) {
@@ -37,7 +38,7 @@ export default function Navbar({ user, isLoading, onLogout }) {
       </div>
       <div className="news-shell news-masthead">
         <Link to="/" className="news-wordmark">
-          <img src={logo} alt="闻序首页" width="1254" height="1254" />
+          <img src={logo} srcSet={`${logoRetina} 2x`} alt="闻序首页" width="160" height="160" />
         </Link>
         <span className="news-masthead-description">新闻阅读与播报</span>
       </div>
