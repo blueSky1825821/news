@@ -20,7 +20,9 @@ const url = id => `https://tv.cctv.com/2026/12/01/VIDE${id}.shtml`;
 
 it.each([false, true])('collects in broadcast order with full episode listed: %s', async includeEpisode => {
   const fetchPage = jest.fn()
-    .mockResolvedValueOnce(new Response(listing(includeEpisode)))
+    .mockResolvedValueOnce(new Response(listing(includeEpisode)));
+  if (includeEpisode) fetchPage.mockResolvedValueOnce(new Response('<p>简介暂未发布</p>'));
+  fetchPage
     .mockResolvedValueOnce(new Response(brief('<p><strong>国内 &amp; 要闻</strong></p><p>正文含有<strong>加粗文字</strong>。</p>')))
     .mockResolvedValueOnce(new Response(brief('<p><b>国际要闻</b><br />正文</p><p><strong>最后一条</strong></p>')));
 
@@ -33,7 +35,25 @@ it.each([false, true])('collects in broadcast order with full episode listed: %s
       '3. 另一条新闻；', '4. 国际联播快讯：', '（1）国际要闻；', '（2）最后一条。'
     ].join('\n')
   });
-  expect(fetchPage.mock.calls.map(([url]) => url)).toEqual([CCTV_COLUMN, url('domestic'), url('world')]);
+  expect(fetchPage.mock.calls.map(([url]) => url)).toEqual([
+    CCTV_COLUMN, ...(includeEpisode ? [url('full')] : []), url('domestic'), url('world')
+  ]);
+});
+
+it('collects the full episode introduction before the closing clip is listed', async () => {
+  const fetchPage = jest.fn()
+    .mockResolvedValueOnce(new Response(`<ul id="content">${clip('full', '《新闻联播》 20261201 21:00')}</ul>`))
+    .mockResolvedValueOnce(new Response(`<body><p>本期节目主要内容：<br>
+      1.第一条新闻；<br>2.国内联播快讯：<br>（1）国内 &amp; 要闻；<br>
+      （2）另一条要闻。 （《新闻联播》 20261201 21:00）</p></body>`));
+
+  await expect(collectCctvNews(date, fetchPage)).resolves.toEqual({
+    status: 'ready',
+    originalUrl: url('full'),
+    headlines: ['第一条新闻', '国内联播快讯'],
+    text: '本期节目主要内容：\n1. 第一条新闻；\n2. 国内联播快讯：\n（1）国内 & 要闻；\n（2）另一条要闻。'
+  });
+  expect(fetchPage.mock.calls.map(([url]) => url)).toEqual([CCTV_COLUMN, url('full')]);
 });
 
 it('loads a historical calendar fragment when the column shows a newer date', async () => {
@@ -43,7 +63,6 @@ it('loads a historical calendar fragment when the column shows a newer date', as
   const fetchPage = jest.fn()
     .mockResolvedValueOnce(new Response(listing(true)))
     .mockResolvedValueOnce(new Response(`
-      <li><a href="/2026/11/30/VIDEfull.shtml">《新闻联播》 20261130 19:00</a></li>
       <li><a href="/2026/11/30/VIDEstory.shtml">[视频]历史新闻</a></li>
       <li><a href="${worldUrl}">[视频]国际联播快讯</a></li>
     `))

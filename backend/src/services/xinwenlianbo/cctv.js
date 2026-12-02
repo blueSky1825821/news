@@ -25,14 +25,13 @@ function readListing(list, date) {
     if (url.origin !== 'https://tv.cctv.com' || !url.pathname.startsWith(`/${day}/`) ||
         !/^VIDE[a-z\d]+\.shtml$/i.test(url.pathname.split('/').at(-1))) continue;
     const originalUrl = `${url.origin}${url.pathname}`;
-    if (/^《新闻联播》\s*(\d{8})/.exec(title)?.[1] === episodeDate) {
+    if (/^(?:\[视频\]\s*)?《新闻联播》\s*(\d{8})/.exec(title)?.[1] === episodeDate) {
       episodeUrl ??= originalUrl;
-    } else if (title.startsWith('[视频]') && !seen.has(originalUrl)) {
+    } else if (stories.at(-1)?.title !== '国际联播快讯' && title.startsWith('[视频]') && !seen.has(originalUrl)) {
       const headline = title.slice('[视频]'.length).trim();
       if (!headline) continue;
       stories.push({ title: headline, originalUrl });
       seen.add(originalUrl);
-      if (headline === '国际联播快讯') break;
     }
   }
   return { stories, episodeUrl };
@@ -69,19 +68,45 @@ function readBriefHeadlines(html) {
   return headlines;
 }
 
+function readEpisodeIntroduction(html) {
+  const heading = '本期节目主要内容：';
+  const body = html.replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1>/gi, '');
+  const description = body.match(/<meta\b(?=[^>]*\bname=["']description["'])[^>]*\bcontent=(["'])(.*?)\1/is)?.[2];
+  const introductionStart = body.indexOf(heading, Math.max(0, body.search(/<body\b/i)));
+  const introduction = introductionStart >= 0
+    ? body.slice(introductionStart).split(/<\/(?:p|div)>/i, 1)[0]
+    : '';
+  for (const markup of [introduction, description ?? '']) {
+    const content = plainText(markup.replace(/<br\b[^>]*>/gi, ' '))
+      .split(/本期节目主要内容[:：]/)[1]?.replace(/\s*[（(]《新闻联播》\s*\d{8}[^）)]*[）)]\s*$/, '').trim();
+    if (!content || !/^1[.．、]\s*\S/.test(content)) continue;
+    const stories = content.split(/(?:^|(?<=[；。！？;!?])\s*)\d+[.．、]\s*/).slice(1);
+    const headlines = stories.map(story => story.split(/[(（]\d+[）)]/, 1)[0].trim().replace(/[：:；;。]$/, ''));
+    const lines = stories.map((story, index) => `${index + 1}. ${story.trim().replace(/\s*[(（](\d+)[）)]\s*/g, '\n（$1）')}`);
+    return { text: [heading, ...lines].join('\n'), headlines };
+  }
+}
+
 export async function collectCctvNews(date, fetchPageResponse = fetch) {
   const column = await fetchPage(CCTV_COLUMN, fetchPageResponse);
   const list = column.match(/<ul\b[^>]*\bid=["']content["'][^>]*>([\s\S]*?)<\/ul>/i)?.[1] ?? '';
   let { stories, episodeUrl } = readListing(list, date);
-  if (stories.at(-1)?.title !== '国际联播快讯') {
+  if (!episodeUrl && stories.at(-1)?.title !== '国际联播快讯') {
     // CCTV's calendar loads each day's list as an HTML fragment.
     const dailyUrl = `${CCTV_COLUMN}day/${date.replaceAll('-', '')}.shtml`;
     const dailyList = await fetchPage(dailyUrl, fetchPageResponse, { allowNotFound: true });
     ({ stories, episodeUrl } = readListing(dailyList, date));
   }
+  if (episodeUrl) {
+    const introduction = readEpisodeIntroduction(await fetchPage(episodeUrl, fetchPageResponse, { allowNotFound: true }));
+    if (introduction) return { status: 'ready', originalUrl: episodeUrl, ...introduction };
+  }
   const lastStory = stories.at(-1);
   if (lastStory?.title !== '国际联播快讯') {
-    return { status: 'pending', message: `央视网暂未找到 ${date} 的国际联播快讯` };
+    const message = episodeUrl
+      ? `央视网暂未提供 ${date} 的完整版内容简介`
+      : `央视网暂未找到 ${date} 的完整版或国际联播快讯`;
+    return { status: 'pending', message };
   }
 
   const briefs = new Map(await Promise.all(stories.filter(({ title }) => BRIEFS.has(title))
