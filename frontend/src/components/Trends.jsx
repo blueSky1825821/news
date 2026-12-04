@@ -64,6 +64,16 @@ function TrendBoard({ board, onSelect }) {
 function TrendDetail({ item, board, onClose }) {
   const dialog = useRef(null);
   const headingId = useId();
+  const [discussion, setDiscussion] = useState(null);
+  const [commentAttempt, setCommentAttempt] = useState(0);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    api.getTrendComments(board.id, item.url, controller.signal)
+      .then(data => { if (!controller.signal.aborted) setDiscussion(data); })
+      .catch(() => { if (!controller.signal.aborted) setDiscussion({ status: 'unavailable', comments: [] }); });
+    return () => controller.abort();
+  }, [board.id, item.url, commentAttempt]);
 
   useEffect(() => {
     const element = dialog.current;
@@ -97,6 +107,41 @@ function TrendDetail({ item, board, onClose }) {
             {timeFormat.format(new Date(board.updatedAt))}
           </time></p>
         )}
+        <section className="mt-5 border-t pt-4" aria-busy={!discussion}>
+          <h3 className="font-semibold text-gray-900">最新评论</h3>
+          {!discussion && <p role="status" className="mt-2 text-sm text-gray-600">正在加载评论…</p>}
+          {discussion?.status === 'unsupported' && (
+            <p className="mt-2 text-sm text-gray-600">此条热搜暂不支持在站内查看评论，可打开平台原文查看讨论。</p>
+          )}
+          {discussion?.status === 'unavailable' && (
+            <div className="mt-2 flex flex-wrap items-center gap-3 text-sm text-gray-600">
+              <p role="status">暂时无法获取平台评论。</p>
+              <button type="button" className="news-action" onClick={() => {
+                setDiscussion(null);
+                setCommentAttempt(value => value + 1);
+              }}>重试</button>
+            </div>
+          )}
+          {discussion?.status === 'ready' && (
+            discussion.comments.length === 0 ? (
+              <p className="mt-2 text-sm text-gray-600">暂无公开评论。</p>
+            ) : (
+              <ul className="divide-y">
+                {discussion.comments.map((comment, index) => (
+                  <li key={index} className="py-3">
+                    <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 text-sm">
+                      <span className="min-w-0 break-words font-medium text-gray-900">{comment.author}</span>
+                      <time className="text-xs text-gray-600" dateTime={comment.createdAt}>
+                        {timeFormat.format(new Date(comment.createdAt))}
+                      </time>
+                    </div>
+                    <p className="mt-1 whitespace-pre-wrap break-words text-sm leading-relaxed text-gray-700">{comment.content}</p>
+                  </li>
+                ))}
+              </ul>
+            )
+          )}
+        </section>
       </div>
     </dialog>
   );
@@ -160,7 +205,7 @@ export default function Trends() {
       <div aria-busy={loading} className={selected ? 'max-w-2xl' : 'grid gap-4 md:grid-cols-2 xl:grid-cols-3'}>
         {visible.map(board => <TrendBoard key={board.id} board={board} onSelect={setDetail} />)}
       </div>
-      {detail && <TrendDetail {...detail} onClose={() => setDetail(null)} />}
+      {detail && <TrendDetail key={detail.board.id + ':' + detail.item.url} {...detail} onClose={() => setDetail(null)} />}
     </div>
   );
 }

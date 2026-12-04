@@ -256,8 +256,8 @@ export const api = {
       method: 'POST'
     });
   },
-  getXinwenlianboTasks(page = 1, options = {}) {
-    return request(`/api/xinwenlianbo/tasks?page=${page}`, options);
+  getXinwenlianboTasks(page = 1, { limit = 20, ...options } = {}) {
+    return request(`/api/xinwenlianbo/tasks?${new URLSearchParams({ page, limit })}`, options);
   },
   getXinwenlianboRecord(id, options = {}) {
     return request(`/api/xinwenlianbo/tasks/${id}`, options);
@@ -325,6 +325,9 @@ export const api = {
   // Hot ranking
   getTrends({ refresh = false, signal } = {}) {
     return request(`/api/trends${refresh ? '?refresh=1' : ''}`, { signal });
+  },
+  getTrendComments(board, url, signal) {
+    return request(`/api/trends/${encodeURIComponent(board)}/comments?${new URLSearchParams({ url })}`, { signal });
   },
 
   getHotArticles(range = 'today', page = 1, limit = 20) {

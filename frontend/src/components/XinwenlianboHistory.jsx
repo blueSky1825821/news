@@ -71,6 +71,8 @@ function RecordContent({ id, status, revision }) {
   );
 }
 
+const PAGE_SIZE = 10;
+
 export default function XinwenlianboHistory({ refresh, task, busy, onTaskChange, onSelectPublication, onRecordDeleted }) {
   const [page, setPage] = useState(1);
   const [result, setResult] = useState(null);
@@ -83,10 +85,12 @@ export default function XinwenlianboHistory({ refresh, task, busy, onTaskChange,
   const [error, setError] = useState('');
   const [actionError, setActionError] = useState('');
   const revision = `${refresh}:${task?.date}:${task?.status}:${task?.completedAt}:${task?.activeDate}`;
+  const pagination = result?.pagination;
+  const loadingPage = pagination?.page !== page;
 
   useEffect(() => {
     const controller = new AbortController();
-    api.getXinwenlianboTasks(page, { signal: controller.signal })
+    api.getXinwenlianboTasks(page, { limit: PAGE_SIZE, signal: controller.signal })
       .then(data => {
         if (controller.signal.aborted) return;
         const lastPage = Math.max(1, data.pagination.totalPages);
@@ -129,7 +133,7 @@ export default function XinwenlianboHistory({ refresh, task, busy, onTaskChange,
 
   function showPage(nextPage) {
     setPage(nextPage);
-    setResult(null);
+    setError('');
     setDetailsId(null);
     setDeleteTarget(null);
   }
@@ -143,7 +147,7 @@ export default function XinwenlianboHistory({ refresh, task, busy, onTaskChange,
         <p role="alert" className="mt-3 text-sm text-red-700">
           {error} <button type="button" className="underline" onClick={() => setAttempt(value => value + 1)}>重试</button>
         </p>
-      ) : !result ? (
+      ) : loadingPage ? (
         <p role="status" className="mt-3 text-sm text-gray-600">正在加载任务记录…</p>
       ) : !result.items.length ? (
         <p className="mt-3 text-sm text-gray-600">暂无任务记录。</p>
@@ -206,11 +210,12 @@ export default function XinwenlianboHistory({ refresh, task, busy, onTaskChange,
           })}
         </ul>
       )}
-      {result?.pagination.totalPages > 1 && (
+      {pagination?.total > 0 && (
         <nav className="news-pagination" aria-label="任务记录分页">
-          <button type="button" className="news-listen" disabled={deleting || page <= 1} onClick={() => showPage(page - 1)}>上一页</button>
-          <span>{page} / {result.pagination.totalPages}</span>
-          <button type="button" className="news-listen" disabled={deleting || page >= result.pagination.totalPages}
+          <button type="button" className="news-listen" disabled={loadingPage || deleting || page <= 1}
+            onClick={() => showPage(page - 1)}>上一页</button>
+          <span>第 {page} / {pagination.totalPages} 页，共 {pagination.total} 条</span>
+          <button type="button" className="news-listen" disabled={loadingPage || deleting || page >= pagination.totalPages}
             onClick={() => showPage(page + 1)}>下一页</button>
         </nav>
       )}

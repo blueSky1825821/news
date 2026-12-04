@@ -79,15 +79,17 @@ export default function InvestmentAnalysis({ articleId, isAdmin }) {
         <div className="mt-3">
           {reports.length > 1 && (
             <label className="mb-2 block text-sm text-gray-700">
-              查看模型
+              分析版本
               <select className="ml-2 rounded-md border border-gray-300 bg-white px-2 py-1"
                 value={report.modelId} onChange={event => setSelectedReport(event.target.value)}>
-                {reports.map(item => <option key={item.modelId} value={item.modelId}>{item.modelLabel}</option>)}
+                {reports.map((item, index) => (
+                  <option key={item.modelId} value={item.modelId}>版本 {index + 1}</option>
+                ))}
               </select>
             </label>
           )}
           <p className="mb-3 text-xs text-gray-600">
-            AI 生成 · {report.modelLabel} · {new Date(report.generatedAt).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai' })}（北京时间）
+            AI 生成 · {new Date(report.generatedAt).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai' })}（北京时间）
           </p>
           <div className="whitespace-pre-wrap break-words text-sm leading-relaxed text-gray-800">{report.content}</div>
         </div>

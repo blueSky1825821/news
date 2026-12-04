@@ -4,7 +4,7 @@ import { insertSource, getAllSources } from '../src/models/source.js';
 import { insertArticles, listArticles } from '../src/models/article.js';
 import { getHealth } from '../src/models/sourceHealth.js';
 import { crawlSource, crawlAllSources, normalizeArticle } from '../src/services/crawler.js';
-import { triggerManualCrawl, triggerManualCrawlForSource } from '../src/services/scheduler.js';
+import { crawlActiveRssSources, triggerManualCrawl, triggerManualCrawlForSource } from '../src/services/crawlService.js';
 
 const rss = `<?xml version="1.0"?>
 <rss version="2.0"><channel><title>Feed</title>
@@ -54,6 +54,23 @@ describe('Crawler', () => {
     expect(await crawlSource(source)).toHaveLength(2);
     expect(listArticles().items).toHaveLength(2);
     expect(await crawlSource(source)).toEqual([]);
+  });
+
+  it('revalidates saved feeds and lets a manual single-source crawl bypass validators', async () => {
+    const id = addSource('Conditional', 'https://example.org/conditional');
+    const [source] = getAllSources();
+    const modified = 'Wed, 18 Nov 2026 12:00:00 GMT';
+    fetch.mockResolvedValueOnce(new Response(rss, { headers: { ETag: '"v1"', 'Last-Modified': modified } }));
+    expect(await crawlSource(source)).toHaveLength(2);
+
+    fetch.mockResolvedValueOnce(new Response(null, { status: 304 }));
+    await expect(crawlSource(source)).resolves.toEqual([]);
+    expect(fetch.mock.calls[1][1].headers).toMatchObject({
+      'If-None-Match': '"v1"', 'If-Modified-Since': modified
+    });
+
+    await expect(triggerManualCrawlForSource(id)).resolves.toMatchObject({ count: 0 });
+    expect(fetch.mock.calls[2][1].headers).not.toHaveProperty('If-None-Match');
   });
 
   it('preserves RSS images carried outside the article body without duplicating inline images', async () => {
@@ -141,6 +158,8 @@ describe('Crawler', () => {
     fetch.mockResolvedValueOnce(new Response(null, { status, headers: { 'Retry-After': '60' } }));
     await expect(triggerManualCrawlForSource(id)).rejects.toThrow(`HTTP ${status}`);
     expect(getHealth(id)).toMatchObject({ consecutiveFailures: 0, retryAfterAt: expect.any(Number) });
+
+    await expect(crawlActiveRssSources('scheduled')).resolves.toEqual([]);
 
     const [result] = await triggerManualCrawl();
     expect(result.error).toContain('暂停抓取');

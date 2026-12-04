@@ -10,11 +10,14 @@ export { normalizeArticle } from './feedArticle.js';
 const logger = createLogger('rss');
 
 const REQUEST_TIMEOUT_MS = 15_000;
+const FETCH_BUDGET_MS = 25_000;
 const MAX_FEED_BYTES = 5 * 1024 * 1024;
 const MAX_ATTEMPTS = 3;
 const MAX_RETRY_DELAY_MS = 5_000;
 const BATCH_CONCURRENCY = 3;
 const DEFAULT_RATE_LIMIT_DELAY_MS = 60_000;
+const MAX_FEED_VALIDATORS = 256;
+const feedValidators = new Map();
 
 class FeedParser extends Parser {
   parseItemAtom(entry) {
@@ -90,11 +93,13 @@ async function readFeedBody(response) {
   }
 }
 
-async function fetchFeed(url) {
+async function fetchFeed(url, validators, timeoutMs) {
   let document;
   let response;
   try {
-    response = await fetch(url, { headers, signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
+    const requestHeaders = { ...headers, ...validators };
+    response = await fetch(url, { headers: requestHeaders, signal: AbortSignal.timeout(timeoutMs) });
+    if (response.status === 304 && validators) return null;
     if (!response.ok) {
       await response.body?.cancel().catch(() => {});
       const { status } = response;
@@ -123,38 +128,55 @@ async function fetchFeed(url) {
   }
 
   try {
+    const validators = {};
+    const etag = response.headers.get('etag');
+    const modified = response.headers.get('last-modified');
+    if (etag) validators['If-None-Match'] = etag;
+    if (modified) validators['If-Modified-Since'] = modified;
     if (url === miitBulletinUrl) {
       const items = parseMiitBulletin(document);
       if (!items.length) throw new Error('Missing MIIT bulletin items');
-      return { items, baseUrl: url };
+      return { items, baseUrl: url, validators };
     }
     const feed = await parser.parseString(document);
     if (!Array.isArray(feed.items)) throw new Error('Missing feed items');
-    return { items: feed.items, baseUrl: response.url || url };
+    return { items: feed.items, baseUrl: response.url || url, validators };
   } catch (cause) {
     throw new FeedError('parse', url === miitBulletinUrl ? '无法解析工信部发布列表' : '无法解析 RSS 或 Atom 内容', { cause });
   }
 }
 
-async function fetchWithRetry(url, sourceId) {
+async function fetchWithRetry(url, sourceId, validators) {
+  const deadline = performance.now() + FETCH_BUDGET_MS;
+  let lastError;
   for (let attempt = 1; ; attempt += 1) {
+    const remaining = Math.floor(deadline - performance.now());
+    if (remaining < 1) throw lastError;
     try {
-      return await fetchFeed(url);
+      return await fetchFeed(url, validators, Math.min(REQUEST_TIMEOUT_MS, remaining));
     } catch (err) {
       if (!err.retryable || attempt >= MAX_ATTEMPTS || err.retryAfterMs > MAX_RETRY_DELAY_MS) throw err;
       const backoff = 500 * 2 ** (attempt - 1) + Math.floor(Math.random() * 250);
       const waitMs = Math.max(backoff, err.retryAfterMs);
+      if (performance.now() + waitMs >= deadline) throw err;
+      lastError = err;
       logger.warn('feed.retry', { sourceId, attempt, waitMs, errorType: err.type, ...errorDetails(err) });
       await delay(waitMs);
     }
   }
 }
 
-export async function crawlSource(source) {
+export async function crawlSource(source, { force = false } = {}) {
   const url = articleUrl(source.rssUrl);
   if (!url) throw new FeedError('format', 'RSS 地址必须是有效的 HTTP 或 HTTPS URL');
   const startedAt = performance.now();
-  const { items, baseUrl } = await fetchWithRetry(url, source.id);
+  const cacheKey = JSON.stringify([source.id, url]);
+  const feed = await fetchWithRetry(url, source.id, force ? undefined : feedValidators.get(cacheKey));
+  if (!feed) {
+    logger.info('feed.not_modified', { sourceId: source.id, durationMs: elapsedMs(startedAt) });
+    return [];
+  }
+  const { items, baseUrl, validators } = feed;
   const fetchMs = elapsedMs(startedAt);
   const articles = items
     .map((item) => normalizeArticle(item, source.id, baseUrl))
@@ -165,6 +187,11 @@ export async function crawlSource(source) {
 
   const storageStartedAt = performance.now();
   const inserted = insertArticles(articles);
+  feedValidators.delete(cacheKey);
+  if (Object.keys(validators).length) {
+    feedValidators.set(cacheKey, validators);
+    if (feedValidators.size > MAX_FEED_VALIDATORS) feedValidators.delete(feedValidators.keys().next().value);
+  }
   logger.info('feed.completed', {
     sourceId: source.id,
     received: items.length,

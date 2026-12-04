@@ -1,7 +1,16 @@
 import { Router } from 'express';
-import { getTrends } from '../services/trends.js';
+import { getTrendComments, getTrends } from '../services/trends.js';
 
 const router = Router();
+
+router.get('/:board/comments', async (req, res, next) => {
+  try {
+    res.set('Cache-Control', 'no-store');
+    res.sendJson(0, 'success', await getTrendComments(req.params.board, req.query.url));
+  } catch (err) {
+    next(err);
+  }
+});
 
 router.get('/', async (req, res, next) => {
   try {

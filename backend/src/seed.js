@@ -46,6 +46,16 @@ const investmentSources = [
   ['美国SEC-新闻发布', 'https://www.sec.gov/news/pressreleases.rss', 'business']
 ];
 
+const regionalAndInternationalRssSources = [
+  ['中国新闻网-大湾区', 'https://www.chinanews.com.cn/rss/dwq.xml', 'general'],
+  ['中国新闻网-东西问', 'https://www.chinanews.com.cn/rss/dxw.xml', 'culture'],
+  ['中国新闻网-法治', 'https://www.chinanews.com.cn/rss/fz.xml', 'general'],
+  ['香港电台-财经新闻', 'https://rthk.hk/rthk/news/rss/c_expressnews_cfinance.xml', 'business'],
+  ['香港电台-体育新闻', 'https://rthk.hk/rthk/news/rss/c_expressnews_csport.xml', 'sports'],
+  ['联合国新闻-中文', 'https://news.un.org/feed/subscribe/zh/news/all/rss.xml', 'general'],
+  ['美国国家海洋和大气管理局（英文）', 'https://www.noaa.gov/rss.xml', 'science']
+];
+
 function seedSourceBatch(key, sources) {
   const db = getDb();
   db.exec('BEGIN IMMEDIATE');
@@ -79,4 +89,5 @@ export function seedSources() {
   seedSourceBatch('seed.additionalRssSources.v2', popularRssSources);
   seedSourceBatch('seed.additionalRssSources.v3', topicalRssSources);
   seedSourceBatch('seed.additionalRssSources.v4', investmentSources);
+  seedSourceBatch('seed.additionalRssSources.v5', regionalAndInternationalRssSources);
 }

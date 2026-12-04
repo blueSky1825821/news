@@ -15,15 +15,17 @@ const activeSources = new Map();
 
 export function crawlActiveRssSources(trigger, triggeredAt = getTriggeredAt()) {
   if (!activeBatch) {
-    const sources = getActiveSources().filter((source) => source.type === 'rss');
+    const now = Date.now();
+    const sources = getActiveSources().filter(source => source.type === 'rss');
+    const due = trigger === 'scheduled' ? sources.filter(source => !(getHealth(source.id).retryAfterAt > now)) : sources;
     const startedAt = performance.now();
-    logger.info('batch.started', { trigger, triggeredAt, sourceCount: sources.length });
-    activeBatch = withLogTrigger(() => crawlAllSources(sources, crawlSourceOnce), triggeredAt).then(results => {
+    logger.info('batch.started', { trigger, triggeredAt, sourceCount: due.length, cooldownSkipped: sources.length - due.length });
+    activeBatch = withLogTrigger(() => crawlAllSources(due, crawlSourceOnce), triggeredAt).then(results => {
       const failed = results.filter(result => result.errorType).length;
       logger.info('batch.completed', {
         trigger,
         triggeredAt,
-        sourceCount: sources.length,
+        sourceCount: due.length,
         failed,
         inserted: results.reduce((total, result) => total + result.count, 0),
         durationMs: elapsedMs(startedAt)
@@ -36,10 +38,10 @@ export function crawlActiveRssSources(trigger, triggeredAt = getTriggeredAt()) {
   return activeBatch;
 }
 
-function crawlSourceOnce(source) {
+function crawlSourceOnce(source, options) {
   let pending = activeSources.get(source.id);
   if (!pending) {
-    pending = crawlWithHealth(source).finally(() => activeSources.delete(source.id));
+    pending = crawlWithHealth(source, options).finally(() => activeSources.delete(source.id));
     activeSources.set(source.id, pending);
   } else {
     logger.debug('feed.joined', { sourceId: source.id });
@@ -61,7 +63,7 @@ export async function triggerManualCrawlForSource(sourceId) {
   }
   logger.info('feed.manual_started', { sourceId, triggeredAt });
   try {
-    const articles = await withLogTrigger(() => crawlSourceOnce(source), triggeredAt);
+    const articles = await withLogTrigger(() => crawlSourceOnce(source, { force: true }), triggeredAt);
     return { source: source.name, count: articles.length, articles };
   } catch (err) {
     const { type } = classifyError(err);
@@ -70,7 +72,7 @@ export async function triggerManualCrawlForSource(sourceId) {
   }
 }
 
-async function crawlWithHealth(source) {
+async function crawlWithHealth(source, options) {
   const { retryAfterAt } = getHealth(source.id);
   if (retryAfterAt > Date.now()) {
     const seconds = Math.ceil((retryAfterAt - Date.now()) / 1_000);
@@ -80,7 +82,7 @@ async function crawlWithHealth(source) {
 
   let articles;
   try {
-    articles = await crawlSource(source);
+    articles = await crawlSource(source, options);
   } catch (err) {
     const { type, message, cooldownMs } = classifyError(err);
     // Storage errors are operational failures, not evidence that the source is down.

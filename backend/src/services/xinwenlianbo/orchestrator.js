@@ -102,8 +102,8 @@ function administrators() {
   return getAdminEmails().map(findUserByEmail).filter(user => getUserRole(user) === 'admin');
 }
 
-async function notifyAdministrators(date, admins) {
-  const results = await Promise.allSettled(admins.map(({ email }) => sendXinwenlianboReadyEmail(email, date)));
+async function notifyAdministrators(date) {
+  const results = await Promise.allSettled(getAdminEmails().map(email => sendXinwenlianboReadyEmail(email, date)));
   const failed = results.filter(result => result.status === 'rejected').length;
   logConsole(failed ? 'error' : 'log', '[Xinwenlianbo] Administrator notification', {
     date, sent: results.length - failed, failed
@@ -135,7 +135,7 @@ async function processCctvNews(date, sourceId, notify) {
     logConsole('log', '[Xinwenlianbo] Task completed', { date, articleId: result.articleId, ...currentProgress() });
     const admins = administrators();
     const draft = saveWechatDraft(date, result.articleId, admins);
-    if (notify) notifyAdministrators(date, admins).catch(err => {
+    if (notify) notifyAdministrators(date).catch(err => {
       logConsole('error', '[Xinwenlianbo] Administrator notification failed', { date, code: err.code });
     });
     runAutomaticAnalysis(result.articleId).catch(err => {

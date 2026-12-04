@@ -1,5 +1,24 @@
 import { jest } from '@jest/globals';
-import { createTrendsService } from '../src/services/trends.js';
+import { createTrendsService, getTrendComments } from '../src/services/trends.js';
+
+it('returns the ten newest comments for the selected question', async () => {
+  const fetcher = jest.fn(async () => Response.json({
+    data: Array.from({ length: 12 }, (_, index) => ({
+      author: { name: '用户' }, content: '<p>评论 ' + index + '</p>', created_time: 1700000000 + index
+    }))
+  }));
+  const result = await getTrendComments('zhihu', 'https://www.zhihu.com/question/123', fetcher);
+  expect(fetcher.mock.calls[0][0]).toContain('/questions/123/root_comment?order_by=ts&limit=10');
+  expect(result.status).toBe('ready');
+  expect(result.comments).toHaveLength(10);
+  expect(result.comments[0].content).toBe('评论 11');
+  expect(result.comments.at(-1).content).toBe('评论 2');
+
+  fetcher.mockClear();
+  expect(await getTrendComments('zhihu', 'https://example.com/question/123', fetcher))
+    .toEqual({ status: 'unsupported', comments: [] });
+  expect(fetcher).not.toHaveBeenCalled();
+});
 
 const longId = '2106822157141534109';
 const fetchTrends = (url) => {

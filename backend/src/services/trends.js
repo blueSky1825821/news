@@ -213,3 +213,75 @@ export function createTrendsService({ fetcher = globalThis.fetch, now = Date.now
 }
 
 export const getTrends = createTrendsService();
+
+const COMMENT_LIMIT = 10;
+
+function commentText(value) {
+  return typeof value === 'string'
+    ? decodeHtmlText(value.replace(/<br\s*\/?>|<\/p>/gi, '\n').replace(/<[^>]*>/g, '')).trim()
+    : '';
+}
+
+async function commentJson(fetcher, url) {
+  return (await fetchResponse(fetcher, url, 'application/json')).json();
+}
+
+const commentSources = {
+  zhihu: {
+    link: /^https:\/\/www\.zhihu\.com\/question\/(\d{1,24})\/?$/,
+    async load(fetcher, id) {
+      const data = await commentJson(fetcher,
+        'https://www.zhihu.com/api/v4/comment_v5/questions/' + id + '/root_comment?order_by=ts&limit=' + COMMENT_LIMIT);
+      if (!Array.isArray(data.data)) throw new Error('Invalid Zhihu comment response');
+      return data.data.map(row => ({
+        author: row.author?.name, content: commentText(row.content), time: Number(row.created_time) * 1000
+      }));
+    }
+  },
+  bilibili: {
+    link: /^https:\/\/www\.bilibili\.com\/video\/(BV[A-Za-z0-9]{10})\/?$/,
+    async load(fetcher, id) {
+      const video = await commentJson(fetcher, 'https://api.bilibili.com/x/web-interface/view?bvid=' + id);
+      const aid = video.data?.aid;
+      if (video.code !== 0 || !Number.isSafeInteger(aid)) throw new Error('Bilibili video unavailable');
+      const data = await commentJson(fetcher,
+        'https://api.bilibili.com/x/v2/reply?type=1&sort=0&pn=1&ps=' + COMMENT_LIMIT + '&oid=' + aid);
+      if (data.code !== 0 || !data.data || !('replies' in data.data)) throw new Error('Invalid Bilibili comment response');
+      return (data.data.replies ?? []).map(row => ({
+        author: row.member?.uname, content: row.content?.message?.trim(), time: Number(row.ctime) * 1000
+      }));
+    }
+  },
+  douban: {
+    link: /^https:\/\/movie\.douban\.com\/subject\/(\d{1,24})\/?$/,
+    async load(fetcher, id) {
+      const url = 'https://movie.douban.com/subject/' + id + '/comments?status=P&sort=time&limit=' + COMMENT_LIMIT;
+      const html = await (await fetchResponse(fetcher, url, 'text/html')).text();
+      if (!/\bid=["']comments["']/.test(html)) throw new Error('Invalid Douban comment page');
+      return Array.from(html.matchAll(/<[^>]+\bclass="comment-item[^"]*"[^>]*>([\s\S]*?)(?=<[^>]+\bclass="comment-item[^"]*"|$)/g), ([, row]) => {
+        const author = row.match(/class="comment-info"[^>]*>\s*<a[^>]*>([\s\S]*?)<\/a>/)?.[1];
+        const content = row.match(/class="short"[^>]*>([\s\S]*?)<\/span>/)?.[1];
+        const time = row.match(/class="comment-time[^"]*"[^>]*\btitle="(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})"/)?.[1];
+        return { author: commentText(author), content: commentText(content), time: Date.parse(time?.replace(' ', 'T') + '+08:00') };
+      });
+    }
+  }
+};
+
+export async function getTrendComments(board, url, fetcher = globalThis.fetch) {
+  const source = Object.hasOwn(commentSources, board) ? commentSources[board] : null;
+  const id = typeof url === 'string' && url.length <= 2048 ? source?.link.exec(url)?.[1] : null;
+  if (!id) return { status: 'unsupported', comments: [] };
+
+  try {
+    const comments = (await source.load(fetcher, id))
+      .filter(row => row.content && Number.isFinite(row.time) && Math.abs(row.time) <= 8.64e15)
+      .sort((a, b) => b.time - a.time)
+      .slice(0, COMMENT_LIMIT)
+      .map(row => ({ author: cleanText(row.author) || '平台用户', content: row.content, createdAt: new Date(row.time).toISOString() }));
+    return { status: 'ready', comments };
+  } catch (error) {
+    logger.warn('comments_fetch_failed', { board, ...errorDetails(error) });
+    return { status: 'unavailable', comments: [] };
+  }
+}
