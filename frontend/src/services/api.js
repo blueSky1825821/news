@@ -36,6 +36,9 @@ async function request(url, options = {}) {
 }
 
 export const api = {
+  xiaohongshu(path, options) {
+    return request(`/api/xiaohongshu${path}`, options);
+  },
   getArticles(params = {}, options = {}) {
     const qs = new URLSearchParams();
     if (params.page) qs.set('page', String(params.page));

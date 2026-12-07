@@ -1,5 +1,5 @@
 ﻿import React, { useEffect, useMemo, useState } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
+import { Link, useParams, useNavigate } from 'react-router-dom';
 import { prepareArticleContent } from '../services/articleContent.js';
 import { api } from '../services/api.js';
 import XinwenlianboHeadlines from './XinwenlianboHeadlines.jsx';
@@ -168,6 +168,9 @@ export default function NewsDetail({ user, onPlaySingle, isAdmin = false, massSe
           <h3 className="mb-2 text-sm font-semibold text-red-800">今日要闻</h3>
           <XinwenlianboHeadlines headlines={headlines} className="list-decimal pl-5 text-sm text-red-700" />
         </div>
+      )}
+      {user && article.category === 'xinwenlianbo' && (
+        <Link className="news-listen" to={`/xiaohongshu/${id}`}>发布到小红书</Link>
       )}
 
       <div className="news-reading-body mt-6">
