@@ -14,6 +14,7 @@ import categoriesRouter from './routes/categories.js';
 import settingsRouter from './routes/settings.js';
 import userCategoriesRouter from './routes/userCategories.js';
 import wechatRouter from './routes/wechat.js';
+import xiaohongshuRouter from './routes/xiaohongshu.js';
 import xinwenlianboRouter from './routes/xinwenlianbo.js';
 import likesRouter from './routes/likes.js';
 import commentsRouter from './routes/comments.js';
@@ -38,6 +39,7 @@ const apiRoutes = [
   ['/settings', settingsRouter],
   ['/users/categories', userCategoriesRouter],
   ['/wechat', wechatRouter],
+  ['/xiaohongshu', xiaohongshuRouter],
   ['/xinwenlianbo', xinwenlianboRouter],
   ['/users', usersRouter],
   ['/articles/:id/likes', likesRouter],

@@ -114,6 +114,32 @@ export function initSchema(db) {
       updatedAt DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
     );
 
+    CREATE TABLE IF NOT EXISTS xiaohongshu_accounts (
+      id INTEGER PRIMARY KEY,
+      userId INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      creatorId TEXT NOT NULL,
+      name TEXT NOT NULL,
+      UNIQUE(userId, creatorId)
+    );
+
+    CREATE TABLE IF NOT EXISTS xiaohongshu_sessions (
+      accountId INTEGER PRIMARY KEY REFERENCES xiaohongshu_accounts(id) ON DELETE CASCADE,
+      state TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS xiaohongshu_publications (
+      id INTEGER PRIMARY KEY,
+      userId INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      creatorId TEXT NOT NULL,
+      draftKey TEXT NOT NULL,
+      draft TEXT NOT NULL,
+      status TEXT NOT NULL CHECK(status IN ('preparing', 'pending_review', 'submitted', 'failed')),
+      createdAt DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );
+
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_xiaohongshu_publication_lock
+      ON xiaohongshu_publications(creatorId, draftKey) WHERE status != 'failed';
+
     CREATE TABLE IF NOT EXISTS user_categories (
       userId INTEGER NOT NULL,
       categoryName TEXT NOT NULL,

@@ -8,6 +8,7 @@ const SettingsPage = lazy(() => import('./components/SettingsPage.jsx'));
 const LoginForm = lazy(() => import('./components/LoginForm.jsx'));
 const RegisterForm = lazy(() => import('./components/RegisterForm.jsx'));
 const WechatSettings = lazy(() => import('./components/WechatSettings.jsx'));
+const XiaohongshuPublish = lazy(() => import('./components/XiaohongshuPublish.jsx'));
 const TodayNews = lazy(() => import('./components/TodayNews.jsx'));
 const WechatLogin = lazy(() => import('./components/WechatLogin.jsx'));
 const PushNews = lazy(() => import('./components/PushNews.jsx'));
@@ -54,6 +55,7 @@ export default function AppRoutes({
         } />
         <Route path="/sources" element={<AdminRoute {...permissions}><SourceManager /></AdminRoute>} />
         <Route path="/wechat-settings" element={<AdminRoute {...permissions}><WechatSettings /></AdminRoute>} />
+        <Route path="/xiaohongshu/:id" element={isLoading ? <PageLoading /> : user ? <XiaohongshuPublish /> : <Navigate to="/login" replace />} />
         <Route path="/comment-manager" element={<AdminRoute {...permissions}><CommentManager /></AdminRoute>} />
         <Route path="/wechat-login" element={<WechatLogin onLogin={onWechatLogin} />} />
         <Route path="/push/:id" element={<PushNews user={user} isLoading={isLoading} />} />
